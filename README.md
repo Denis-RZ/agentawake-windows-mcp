@@ -2,7 +2,7 @@
 
 AgentAwake is a local **MCP server for background GUI testing on Windows 11 Home x64** with **Codex and Claude Code**. It provides background computer use for desktop app testing with screenshots, Windows UI Automation, and window-scoped mouse and keyboard actions. Each MCP connection gets a hidden desktop without RDP, so you can keep using your own screen and input.
 
-AgentAwake also keeps Windows awake during agent work and scheduled Claude checks.
+AgentAwake also keeps Windows awake during agent work and scheduled Claude checks. On a laptop with a low battery, it asks Claude Code and Codex to stop and then hibernates or sleeps the computer.
 
 **[Download AgentAwake for Windows 11 x64](https://github.com/Denis-RZ/agentawake-windows-mcp/releases/latest)** · [MCP setup for Codex and Claude Code](#run-desktop-ui-tests-in-the-background)
 
@@ -116,6 +116,8 @@ Right-click the tray icon to change sign-in startup, keep the display on, allow 
 
 On a laptop, AgentAwake can stop working agents before the battery runs out and then put Windows to sleep or hibernate it. When the battery is not charging, reaches the chosen level, and at least one agent is working, AgentAwake shows a warning with a countdown. It asks every working Claude Code and Codex agent to stop. Each agent receives the request after its next tool call, writes down where it stopped, tells you why, and ends its turn. When all agents have stopped, AgentAwake waits another 30 seconds and then suspends the computer. If an agent is still working when the wait ends, AgentAwake suspends the computer anyway.
 
+![AgentAwake low-battery warning with a countdown, Hibernate now, and Cancel](docs/screenshots/low-battery-warning.png)
+
 Connecting the charger cancels the stop. **Cancel** in the warning also cancels it, and the stop does not start again until the battery charges above the chosen level. **Hibernate now** or **Sleep now** suspends the computer at once.
 
 Open **Low battery…** in the tray menu to choose:
@@ -126,6 +128,8 @@ Open **Low battery…** in the tray menu to choose:
 | Battery level | 15% (5–50%) |
 | Maximum wait for the agents | 5 minutes (1–60) |
 | Then | Hibernate, or Sleep if hibernation is unavailable |
+
+![AgentAwake low-battery settings: battery level, maximum wait, hibernate or sleep, and Test without sleep](docs/screenshots/low-battery-settings.png)
 
 On Modern Standby laptops, sleep still drains the battery, so hibernation is the safer choice at a low level. **Test without sleep** runs the whole sequence, including asking the agents to stop, without suspending the computer.
 
