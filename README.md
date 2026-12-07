@@ -19,7 +19,7 @@ AgentAwake also keeps Windows awake during agent work and scheduled Claude check
 
 AgentAwake and its installer follow the Windows display language. English, Russian, Simplified Chinese, and Traditional Chinese are supported, with English as the fallback.
 
-For an upgrade, finish any active AgentAwake desktop tests first. Keep **Claude Code** selected in setup to add the subagent hooks, then start a fresh Claude Code session.
+Upgrading keeps open agent sessions working: setup restarts the tray, and the desktop MCP servers that are already running keep serving their sessions from the previous version until those sessions end. New sessions use the new version. Keep **Claude Code** selected in setup to add the subagent hooks.
 
 ## Run desktop UI tests in the background
 
@@ -133,7 +133,9 @@ Open **Low battery…** in the tray menu to choose:
 
 On Modern Standby laptops, sleep still drains the battery, so hibernation is the safer choice at a low level. **Test without sleep** runs the whole sequence, including asking the agents to stop, without suspending the computer.
 
-The request reaches the agents through a `PostToolUse` hook, `BatteryHook.cmd`. Setup installs it only on computers with a battery. The hook prints `battery-notice.json` while a stop is in progress and prints nothing otherwise, so it never blocks a tool call. Codex asks you to review the new hook in `/hooks`. Start new agent sessions after installing so they load it.
+The request reaches the agents through a `PostToolUse` hook, `BatteryHook.cmd`. Setup installs it only on computers with a battery. The hook prints `battery-notice.json` while a stop is in progress and prints nothing otherwise, so it never blocks a tool call. Claude Code picks up the hook in sessions that are already open.
+
+Codex runs a new or changed hook only after you trust it: type `/hooks` in Codex, trust the AgentAwake command, and start a new Codex chat. Until Codex has run the hook, the tray menu shows **Codex: trust the battery hook in /hooks…**, which copies `/hooks` to the clipboard and explains the steps, and AgentAwake reminds you once after a Codex turn. **Installation status** shows whether the Codex battery hook works.
 
 ## Common questions
 

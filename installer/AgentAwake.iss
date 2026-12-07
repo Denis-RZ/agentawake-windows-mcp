@@ -74,14 +74,19 @@ Source: "..\settings.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneve
 
 [UninstallDelete]
 Type: files; Name: "{app}\battery-notice.json"
+Type: files; Name: "{app}\battery-hook-codex.ok"
+Type: files; Name: "{app}\AgentAwake.*.old.exe"
 
 [Icons]
 Name: "{userprograms}\AgentAwake"; Filename: "{app}\AgentAwake.exe"
 
 [Run]
-Filename: "{app}\AgentAwake.exe"; Description: "{cm:LaunchProgram,AgentAwake}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\AgentAwake.exe"; Description: "{cm:LaunchProgram,AgentAwake}"; Flags: nowait postinstall
 
 [Code]
+var
+  MovedExe: String;
+
 function AgentCommand(Args: String): Boolean;
 var
   ExitCode: Integer;
@@ -96,9 +101,24 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe, Moved: String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\AgentAwake.exe')) and not AgentCommand('--stop') then
+  Exe := ExpandConstant('{app}\AgentAwake.exe');
+  if not FileExists(Exe) then exit;
+
+  { Desktop MCP servers of open agent sessions run from this file. Windows lets a running
+    executable be renamed, so the servers keep working from the moved copy, and the new
+    version only replaces the tray. The tray deletes the copy once its servers have ended. }
+  Moved := ExpandConstant('{app}\AgentAwake.') + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old.exe';
+  if RenameFile(Exe, Moved) then
+  begin
+    MovedExe := Moved;
+    exit;
+  end;
+
+  if not AgentCommand('--stop') then
     Result := CustomMessage('StopError');
 end;
 
@@ -107,6 +127,11 @@ var
   Args: String;
 begin
   if CurStep <> ssPostInstall then exit;
+
+  { The previous tray still runs from the moved copy. The new version stops it and is
+    started again by the [Run] entry. }
+  if (MovedExe <> '') and not AgentCommand('--stop-tray') then
+    RaiseException(CustomMessage('StopError'));
 
   Args := '--configure';
   if WizardIsTaskSelected('codex') then Args := Args + ' --codex';
@@ -122,6 +147,17 @@ begin
   if (CurPageID = wpFinished) and WizardIsTaskSelected('codex') then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
       CustomMessage('TrustNotice');
+end;
+
+procedure DeinitializeSetup();
+var
+  Exe: String;
+begin
+  { Put the previous version back if setup ended before installing the new one. }
+  if MovedExe = '' then exit;
+  Exe := ExpandConstant('{app}\AgentAwake.exe');
+  if not FileExists(Exe) then
+    RenameFile(MovedExe, Exe);
 end;
 
 function InitializeUninstall(): Boolean;

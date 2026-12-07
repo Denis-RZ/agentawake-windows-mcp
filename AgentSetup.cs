@@ -41,7 +41,10 @@ internal static class AgentSetup
                     Configure(codex: false, claude: false, autoStart: false);
                     break;
                 case "--stop":
-                    StopInstalledProcess();
+                    StopInstalledProcesses(includeServers: true);
+                    break;
+                case "--stop-tray":
+                    StopInstalledProcesses(includeServers: false);
                     break;
                 default:
                     return 2;
@@ -135,6 +138,10 @@ internal static class AgentSetup
                 applied.Push(change);
             }
             SetAutoStart(autoStart);
+            // Codex asks the user to review changed hooks again, so the battery hook is
+            // confirmed only after Codex runs the registered version.
+            if (codexChange is not null)
+                ForgetCodexBatteryHook();
         }
         catch (Exception error)
         {
@@ -171,13 +178,70 @@ internal static class AgentSetup
                 throw new JsonException($"Expected an array for {spec.Event} in {path}.");
             return !groups.OfType<JsonObject>()
                 .SelectMany(group => (group["hooks"] as JsonArray)?.OfType<JsonObject>() ?? [])
-                .Any(handler => IsOurCommand(handler, spec.Command)
+                .Any(handler => Match(handler, spec.Command) == HookMatch.Same
                     && (agent != "codex" || handler["commandWindows"] is null
                         || JsonNode.DeepEquals(handler["commandWindows"], handler["command"])));
         }).Select(spec => spec.Label).ToArray();
     }
 
     public static bool HookScriptExists() => File.Exists(HookScriptPath) && File.Exists(BatteryHookPath);
+
+    /// <summary>
+    /// Codex runs a new or changed hook only after the user trusts it in /hooks. The battery hook
+    /// leaves a mark the first time Codex runs it, so a registered hook without the mark is still
+    /// waiting for that review, or for the first Codex tool call after it.
+    /// </summary>
+    public static bool CodexBatteryHookAwaitsTrust()
+    {
+        if (File.Exists(CodexMarkPath))
+            return false;
+        string path = HookConfigPath("codex");
+        var groups = ReadHookGroups(ReadBytes(path), path)["PostToolUse"] as JsonArray;
+        string command = BatteryCommand("codex");
+        return groups?.OfType<JsonObject>()
+            .SelectMany(group => (group["hooks"] as JsonArray)?.OfType<JsonObject>() ?? [])
+            .Any(handler => Match(handler, command) == HookMatch.Same) == true;
+    }
+
+    public static bool CodexBatteryHookConfirmed() => File.Exists(CodexMarkPath);
+
+    private static string CodexMarkPath => Path.Combine(AppContext.BaseDirectory, "battery-hook-codex.ok");
+
+    /// <summary>
+    /// Setup moves the previous executable aside while desktop MCP servers still run from it.
+    /// Deletes the copies whose servers have ended; a copy in use stays until a later start.
+    /// </summary>
+    public static void RemoveMovedCopies()
+    {
+        try
+        {
+            foreach (string path in Directory.EnumerateFiles(AppContext.BaseDirectory, "AgentAwake.*.old.exe"))
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static void ForgetCodexBatteryHook()
+    {
+        try
+        {
+            File.Delete(CodexMarkPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A stale mark only hides the review reminder; the hook itself is unaffected.
+        }
+    }
 
     /// <summary>
     /// The hooks AgentAwake registers for an agent. The battery hook runs after every tool call,
@@ -195,9 +259,13 @@ internal static class AgentSetup
             },
             name is "Interrupt" or "SessionEnd" ? 3 : 5, name)).ToList();
         if (!enabled || BatteryStatus.Read().HasBattery)
-            hooks.Add(new HookSpec("PostToolUse", BatteryHookCommand, "*", 5, $"PostToolUse ({BatteryHookFile})"));
+            hooks.Add(new HookSpec("PostToolUse", BatteryCommand(agent), "*", 5, $"PostToolUse ({BatteryHookFile})"));
         return hooks.ToArray();
     }
+
+    // Codex passes its name so the hook can confirm that Codex trusted and ran it.
+    private static string BatteryCommand(string agent) =>
+        agent == "codex" ? $"{BatteryHookCommand} codex" : BatteryHookCommand;
 
     private sealed record HookSpec(string Event, string Command, string? Matcher, int Timeout, string Label);
 
@@ -283,7 +351,10 @@ internal static class AgentSetup
                     bool removedFromGroup = false;
                     for (int i = handlers.Count - 1; i >= 0; i--)
                     {
-                        if (handlers[i] is not JsonObject handler || !IsOurCommand(handler, command))
+                        if (handlers[i] is not JsonObject handler)
+                            continue;
+                        var match = Match(handler, command);
+                        if (match == HookMatch.None)
                             continue;
                         exists = true;
                         if (!enabled)
@@ -291,6 +362,14 @@ internal static class AgentSetup
                             handlers.RemoveAt(i);
                             removedFromGroup = true;
                             removedFromEvent = true;
+                        }
+                        else if (match == HookMatch.Earlier)
+                        {
+                            // An upgrade changes the command in place and keeps the user's other settings.
+                            handler["command"] = command;
+                            if (agent == "codex")
+                                handler["commandWindows"] = command;
+                            changed = true;
                         }
                     }
                     if (removedFromGroup && handlers.Count == 0)
@@ -350,11 +429,23 @@ internal static class AgentSetup
         return new ConfigChange(path, before, after);
     }
 
-    private static bool IsOurCommand(JsonObject handler, string command)
+    private enum HookMatch { None, Same, Earlier }
+
+    /// <summary>
+    /// Whether a registered handler is this command, or the same AgentAwake script registered
+    /// with the arguments of an earlier version.
+    /// </summary>
+    private static HookMatch Match(JsonObject handler, string command)
     {
-        return handler["type"] is JsonValue type && type.TryGetValue<string>(out string? kind) && kind == "command"
-            && handler["command"] is JsonValue value && value.TryGetValue<string>(out string? registered)
-            && string.Equals(registered, command, StringComparison.Ordinal);
+        if (handler["type"] is not JsonValue type || !type.TryGetValue<string>(out string? kind) || kind != "command"
+            || handler["command"] is not JsonValue value || !value.TryGetValue<string>(out string? registered))
+            return HookMatch.None;
+        if (string.Equals(registered, command, StringComparison.Ordinal))
+            return HookMatch.Same;
+        string script = BatteryHookCommand;
+        return command.StartsWith(script, StringComparison.Ordinal)
+            && (registered == script || registered.StartsWith(script + " ", StringComparison.Ordinal))
+            ? HookMatch.Earlier : HookMatch.None;
     }
 
     private static byte[]? ReadBytes(string path)
@@ -401,18 +492,37 @@ internal static class AgentSetup
         }
     }
 
-    private static void StopInstalledProcess()
+    /// <summary>
+    /// Stops AgentAwake processes started from this folder, including copies of an earlier version
+    /// that setup moved aside. An upgrade stops only the tray: desktop MCP servers keep serving
+    /// their open agent sessions from the moved copy until those sessions end.
+    /// </summary>
+    private static void StopInstalledProcesses(bool includeServers)
     {
         using var current = Process.GetCurrentProcess();
-        foreach (var process in Process.GetProcessesByName(current.ProcessName))
+        string folder = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        foreach (var (pid, entry) in ProcessTable.Snapshot())
         {
+            if (pid == current.Id || !entry.Executable.StartsWith("AgentAwake", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!includeServers && (ProcessTable.CommandLine(pid) ?? "").Contains("--desktop-mcp", StringComparison.Ordinal))
+                continue;
+            Process process;
+            try
+            {
+                process = Process.GetProcessById(pid);
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
             using (process)
             {
-                if (process.Id == current.Id || process.SessionId != current.SessionId)
+                if (process.SessionId != current.SessionId)
                     continue;
                 try
                 {
-                    if (!string.Equals(process.MainModule?.FileName, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(Path.GetDirectoryName(process.MainModule?.FileName), folder, StringComparison.OrdinalIgnoreCase))
                         continue;
                     process.Kill();
                     if (!process.WaitForExit(5000))

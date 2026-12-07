@@ -79,7 +79,7 @@ internal sealed partial class AwakeTray : ApplicationContext
         workingDot = workingIcon.ToBitmap();
         idleDot = idleIcon.ToBitmap();
         _ = dispatch.Handle;
-        menu.Items.AddRange([status, agents, hookStatus, installation, desktops, new ToolStripSeparator(), autoStart, display, allowSleep,
+        menu.Items.AddRange([status, CreateCodexReviewItem(), agents, hookStatus, installation, desktops, new ToolStripSeparator(), autoStart, display, allowSleep,
             CreateLowBatteryItem(), new ToolStripMenuItem(text.Exit, null, (_, _) => ExitThread())]);
         tray = new NotifyIcon { ContextMenuStrip = menu, Icon = idleIcon, Visible = true };
         tray.BalloonTipShown += (_, _) => Log("Windows displayed a task-start notification");
@@ -88,6 +88,7 @@ internal sealed partial class AwakeTray : ApplicationContext
             BuildAgentsMenu();
             RefreshHookStatus();
             RefreshAutoStart();
+            RefreshCodexReview();
             int count = HiddenWorkspace.CountActiveDesktops();
             desktops.Visible = count > 0;
             desktops.Text = string.Format(text.HiddenDesktops, count);
@@ -107,6 +108,7 @@ internal sealed partial class AwakeTray : ApplicationContext
         timer.Tick += (_, _) => Tick();
         monitor = new DisplayMonitor(Log, ReapplyPowerRequest);
         Log($"Started (grace {grace.TotalSeconds:g} s, keep display {(display.Checked ? "on" : "off")})");
+        AgentSetup.RemoveMovedCopies();
         RefreshState();
         timer.Start();
         _ = Task.Run(() => ListenAsync(pipeName, shutdown.Token));
@@ -145,7 +147,7 @@ internal sealed partial class AwakeTray : ApplicationContext
             if (trayVersion is not null && versions.Any(version =>
                 version != text.CheckUnavailable && version != trayVersion))
                 mcp += $" ({text.McpVersionMismatch})";
-            installation.DropDownItems.Add(Info($"{title} MCP ? {mcp}"));
+            installation.DropDownItems.Add(Info($"{title} MCP — {mcp}"));
 
             string hooks;
             try
@@ -159,7 +161,14 @@ internal sealed partial class AwakeTray : ApplicationContext
             {
                 hooks = text.CheckUnavailable;
             }
-            installation.DropDownItems.Add(Info($"{title} ? {hooks}"));
+            installation.DropDownItems.Add(Info($"{title} — {hooks}"));
+        }
+
+        if (CodexReviewPending() is bool awaiting)
+        {
+            string battery = awaiting ? text.LowBattery.CodexAwaiting : text.LowBattery.CodexConfirmed;
+            if (awaiting || AgentSetup.CodexBatteryHookConfirmed())
+                installation.DropDownItems.Add(Info($"Codex — {battery}"));
         }
     }
 
@@ -377,6 +386,7 @@ internal sealed partial class AwakeTray : ApplicationContext
         lastHookEvents[signal.Agent] = DateTime.Now;
         Log($"{signal.Agent} {signal.Event}, active={active.Count}, pending={pendingClaude.Count}");
         RefreshState();
+        RemindCodexReview(signal);
 
         if (notifyStart)
         {

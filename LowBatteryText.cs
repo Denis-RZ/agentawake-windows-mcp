@@ -32,7 +32,12 @@ internal sealed record LowBatteryText(
     string CancelledCharger,
     string TestFinished,
     string SuspendFailed,
-    string Status)
+    string Status,
+    string CodexMenu,
+    string CodexHelp,
+    string CodexBalloon,
+    string CodexConfirmed,
+    string CodexAwaiting)
 {
     public string Action(SuspendAction action) => action == SuspendAction.Hibernate ? Hibernate : Sleep;
 
@@ -69,7 +74,12 @@ internal sealed record LowBatteryText(
         CancelledCharger: "The charger is connected. The low-battery stop was cancelled.",
         TestFinished: "Test finished. On a real low battery the computer would now: {0}.",
         SuspendFailed: "Windows did not suspend the computer.",
-        Status: "Low battery: stopping agents");
+        Status: "Low battery: stopping agents",
+        CodexMenu: "Codex: trust the battery hook in /hooks…",
+        CodexHelp: "Codex runs the AgentAwake battery hook only after you trust it. Type /hooks in Codex, trust the AgentAwake command, and start a new Codex chat. This reminder disappears after Codex runs the hook.\n\n/hooks is copied to the clipboard.",
+        CodexBalloon: "Codex has not run the AgentAwake battery hook yet. Type /hooks in Codex and trust it so that Codex stops on a low battery.",
+        CodexConfirmed: "battery hook works",
+        CodexAwaiting: "battery hook awaits review in /hooks");
 
     public static readonly LowBatteryText Russian = new(
         Menu: "Низкий заряд батареи…",
@@ -104,7 +114,12 @@ internal sealed record LowBatteryText(
         CancelledCharger: "Зарядка подключена. Остановка из-за низкого заряда отменена.",
         TestFinished: "Проверка окончена. При настоящем низком заряде сейчас было бы: {0}.",
         SuspendFailed: "Windows не удалось усыпить компьютер.",
-        Status: "Низкий заряд: останавливаю агентов");
+        Status: "Низкий заряд: останавливаю агентов",
+        CodexMenu: "Codex: подтвердите хук батареи в /hooks…",
+        CodexHelp: "Codex запускает хук батареи AgentAwake только после вашего подтверждения. Введите в Codex /hooks, подтвердите команду AgentAwake и начните новый чат Codex. Напоминание исчезнет, когда Codex запустит хук.\n\nКоманда /hooks скопирована в буфер обмена.",
+        CodexBalloon: "Codex ещё не запускал хук батареи AgentAwake. Введите в Codex /hooks и подтвердите его, чтобы Codex останавливался при низком заряде.",
+        CodexConfirmed: "хук батареи работает",
+        CodexAwaiting: "хук батареи ждёт подтверждения в /hooks");
 
     public static readonly LowBatteryText ChineseSimplified = new(
         Menu: "电池电量低…",
@@ -139,7 +154,12 @@ internal sealed record LowBatteryText(
         CancelledCharger: "已接通充电器，低电量停止已取消。",
         TestFinished: "测试结束。在真正电量低时，电脑现在会：{0}。",
         SuspendFailed: "Windows 未能让电脑进入睡眠。",
-        Status: "电量低：正在停止代理");
+        Status: "电量低：正在停止代理",
+        CodexMenu: "Codex：请在 /hooks 中信任电池钩子…",
+        CodexHelp: "Codex 只有在你信任后才会运行 AgentAwake 电池钩子。在 Codex 中输入 /hooks，信任 AgentAwake 命令，然后开始新的 Codex 对话。Codex 运行该钩子后，此提醒会消失。\n\n已将 /hooks 复制到剪贴板。",
+        CodexBalloon: "Codex 尚未运行 AgentAwake 电池钩子。请在 Codex 中输入 /hooks 并信任它，以便电量低时 Codex 能停止。",
+        CodexConfirmed: "电池钩子正常运行",
+        CodexAwaiting: "电池钩子等待在 /hooks 中审核");
 
     public static readonly LowBatteryText ChineseTraditional = new(
         Menu: "電池電量低…",
@@ -174,5 +194,10 @@ internal sealed record LowBatteryText(
         CancelledCharger: "已接上充電器，低電量停止已取消。",
         TestFinished: "測試結束。在真正電量低時，電腦現在會：{0}。",
         SuspendFailed: "Windows 無法讓電腦進入睡眠。",
-        Status: "電量低：正在停止代理程式");
+        Status: "電量低：正在停止代理程式",
+        CodexMenu: "Codex：請在 /hooks 中信任電池掛鉤…",
+        CodexHelp: "Codex 只有在你信任後才會執行 AgentAwake 電池掛鉤。在 Codex 中輸入 /hooks，信任 AgentAwake 命令，然後開始新的 Codex 對話。Codex 執行該掛鉤後，此提醒會消失。\n\n已將 /hooks 複製到剪貼簿。",
+        CodexBalloon: "Codex 尚未執行 AgentAwake 電池掛鉤。請在 Codex 中輸入 /hooks 並信任它，以便電量低時 Codex 能停止。",
+        CodexConfirmed: "電池掛鉤正常執行",
+        CodexAwaiting: "電池掛鉤等待在 /hooks 中審核");
 }
