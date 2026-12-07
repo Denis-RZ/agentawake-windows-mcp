@@ -44,7 +44,8 @@ internal sealed record TrayLanguage(
     string McpVersionMismatch,
     string HooksRegistered,
     string MissingHooks,
-    string CheckUnavailable)
+    string CheckUnavailable,
+    LowBatteryText LowBattery)
 {
     private static readonly TrayLanguage English = new(
         KeepDisplay: "Keep the display on",
@@ -89,7 +90,8 @@ internal sealed record TrayLanguage(
         McpVersionMismatch: "different from tray",
         HooksRegistered: "hooks registered",
         MissingHooks: "missing {0}",
-        CheckUnavailable: "could not check");
+        CheckUnavailable: "could not check",
+        LowBattery: LowBatteryText.English);
 
     private static readonly TrayLanguage Russian = new(
         KeepDisplay: "Оставлять экран включённым",
@@ -134,7 +136,8 @@ internal sealed record TrayLanguage(
         McpVersionMismatch: "отличается от трея",
         HooksRegistered: "хуки зарегистрированы",
         MissingHooks: "отсутствуют {0}",
-        CheckUnavailable: "не удалось проверить");
+        CheckUnavailable: "не удалось проверить",
+        LowBattery: LowBatteryText.Russian);
 
     private static readonly TrayLanguage ChineseSimplified = new(
         KeepDisplay: "保持屏幕常亮",
@@ -179,7 +182,8 @@ internal sealed record TrayLanguage(
         McpVersionMismatch: "与托盘版本不同",
         HooksRegistered: "钩子已注册",
         MissingHooks: "缺少 {0}",
-        CheckUnavailable: "无法检查");
+        CheckUnavailable: "无法检查",
+        LowBattery: LowBatteryText.ChineseSimplified);
 
     private static readonly TrayLanguage ChineseTraditional = new(
         KeepDisplay: "保持螢幕開啟",
@@ -224,7 +228,8 @@ internal sealed record TrayLanguage(
         McpVersionMismatch: "與系統匣版本不同",
         HooksRegistered: "掛鉤已註冊",
         MissingHooks: "缺少 {0}",
-        CheckUnavailable: "無法檢查");
+        CheckUnavailable: "無法檢查",
+        LowBattery: LowBatteryText.ChineseTraditional);
 
     public static TrayLanguage ForWindowsDisplayLanguage()
     {

@@ -63,6 +63,7 @@ internal sealed partial class AwakeTray : ApplicationContext
     private long? finishedAt;
     private PowerRequest? request;
     private bool requestError;
+    private bool disposed;
 
     public AwakeTray(string pipeName, TrayLanguage text)
     {
@@ -79,7 +80,7 @@ internal sealed partial class AwakeTray : ApplicationContext
         idleDot = idleIcon.ToBitmap();
         _ = dispatch.Handle;
         menu.Items.AddRange([status, agents, hookStatus, installation, desktops, new ToolStripSeparator(), autoStart, display, allowSleep,
-            new ToolStripMenuItem(text.Exit, null, (_, _) => ExitThread())]);
+            CreateLowBatteryItem(), new ToolStripMenuItem(text.Exit, null, (_, _) => ExitThread())]);
         tray = new NotifyIcon { ContextMenuStrip = menu, Icon = idleIcon, Visible = true };
         tray.BalloonTipShown += (_, _) => Log("Windows displayed a task-start notification");
         menu.Opening += (_, _) =>
@@ -578,6 +579,7 @@ internal sealed partial class AwakeTray : ApplicationContext
                 Log($"{key.Agent} process exited, active={active.Count}");
             }
         }
+        CheckLowBattery();
         RefreshState();
     }
 
@@ -627,6 +629,8 @@ internal sealed partial class AwakeTray : ApplicationContext
             : text.SleepAllowed;
         if (requestError)
             state = working ? $"{state} | {text.PowerRequestError}" : text.PowerRequestError;
+        if (stopping is not null)
+            state = $"{text.LowBattery.Status} | {state}";
         status.Text = state;
         tray.Text = $"AgentAwake — {state}";
         tray.Icon = requestError ? errorIcon : working ? workingIcon : waiting ? waitingIcon : idleIcon;
@@ -665,6 +669,10 @@ internal sealed partial class AwakeTray : ApplicationContext
 
     protected override void Dispose(bool disposing)
     {
+        // Application.Run disposes the context when the tray exits, and Main disposes it again.
+        if (disposed)
+            return;
+        disposed = true;
         if (disposing)
         {
             shutdown.Cancel();
@@ -674,6 +682,8 @@ internal sealed partial class AwakeTray : ApplicationContext
             foreach (var turn in active.Values)
                 turn.Owner?.Dispose();
             ClearPendingClaudeWork();
+            if (stopping is { } stop)
+                EndStop(stop);
             tray.Dispose();
             idleIcon.Dispose();
             workingIcon.Dispose();

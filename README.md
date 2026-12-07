@@ -110,7 +110,26 @@ AgentAwake can also keep Windows awake during tracked coding tasks, including Cl
 | Gray | Windows can sleep according to its power plan |
 | Red | Windows reported a power request error |
 
-Right-click the tray icon to change sign-in startup, keep the display on, allow sleep immediately, or exit. To change the default 15-minute delay, edit `graceSeconds` in the installation directory's `settings.json` and restart AgentAwake.
+Right-click the tray icon to change sign-in startup, keep the display on, allow sleep immediately, change the low-battery stop, or exit. To change the default 15-minute delay, edit `graceSeconds` in the installation directory's `settings.json` and restart AgentAwake.
+
+## Stop agents on a low battery
+
+On a laptop, AgentAwake can stop working agents before the battery runs out and then put Windows to sleep or hibernate it. When the battery is not charging, reaches the chosen level, and at least one agent is working, AgentAwake shows a warning with a countdown. It asks every working Claude Code and Codex agent to stop. Each agent receives the request after its next tool call, writes down where it stopped, tells you why, and ends its turn. When all agents have stopped, AgentAwake waits another 30 seconds and then suspends the computer. If an agent is still working when the wait ends, AgentAwake suspends the computer anyway.
+
+Connecting the charger cancels the stop. **Cancel** in the warning also cancels it, and the stop does not start again until the battery charges above the chosen level. **Hibernate now** or **Sleep now** suspends the computer at once.
+
+Open **Low battery…** in the tray menu to choose:
+
+| Setting | Default |
+| --- | --- |
+| On/off | On |
+| Battery level | 15% (5–50%) |
+| Maximum wait for the agents | 5 minutes (1–60) |
+| Then | Hibernate, or Sleep if hibernation is unavailable |
+
+On Modern Standby laptops, sleep still drains the battery, so hibernation is the safer choice at a low level. **Test without sleep** runs the whole sequence, including asking the agents to stop, without suspending the computer.
+
+The request reaches the agents through a `PostToolUse` hook, `BatteryHook.cmd`. Setup installs it only on computers with a battery. The hook prints `battery-notice.json` while a stop is in progress and prints nothing otherwise, so it never blocks a tool call. Codex asks you to review the new hook in `/hooks`. Start new agent sessions after installing so they load it.
 
 ## Common questions
 

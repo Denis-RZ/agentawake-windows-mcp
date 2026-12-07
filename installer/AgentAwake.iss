@@ -67,9 +67,13 @@ Name: "autostart"; Description: "{cm:AutoStartTask}"
 [Files]
 Source: "..\artifacts\publish\AgentAwake.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Hook.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\BatteryHook.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\artifacts\publish\dotnet-*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\settings.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
+
+[UninstallDelete]
+Type: files; Name: "{app}\battery-notice.json"
 
 [Icons]
 Name: "{userprograms}\AgentAwake"; Filename: "{app}\AgentAwake.exe"

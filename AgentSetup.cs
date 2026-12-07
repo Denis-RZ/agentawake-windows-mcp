@@ -15,6 +15,7 @@ internal static class AgentSetup
     private static readonly string[] CodexEvents = ["UserPromptSubmit", "Stop", "Interrupt", "SessionEnd"];
     private static readonly string[] ClaudeEvents =
         ["UserPromptSubmit", "Stop", "StopFailure", "SessionEnd", "Notification", "SubagentStart", "SubagentStop", "PostToolUse"];
+    private const string BatteryHookFile = "BatteryHook.cmd";
     private const string KeepDisplayPreference = "keepDisplayOn";
     private static string SettingsPath => Path.Combine(AppContext.BaseDirectory, "settings.json");
     private static string RunCommand => $"\"{Application.ExecutablePath}\"";
@@ -81,17 +82,28 @@ internal static class AgentSetup
 
     public static bool ReadKeepDisplay()
     {
-        string path = SettingsPath;
-        var settings = ParseConfig(ReadBytes(path), path);
+        var settings = ReadSettings();
         return settings[KeepDisplayPreference] is JsonValue value && value.TryGetValue<bool>(out bool enabled) && enabled;
     }
 
-    public static void SaveKeepDisplay(bool enabled)
+    public static void SaveKeepDisplay(bool enabled) => UpdateSettings(settings => settings[KeepDisplayPreference] = enabled);
+
+    public static LowBatterySettings ReadLowBattery(PowerCapabilities power) => LowBatterySettings.Read(ReadSettings(), power);
+
+    public static void SaveLowBattery(LowBatterySettings value) => UpdateSettings(value.Write);
+
+    private static JsonObject ReadSettings()
+    {
+        string path = SettingsPath;
+        return ParseConfig(ReadBytes(path), path);
+    }
+
+    private static void UpdateSettings(Action<JsonObject> change)
     {
         string path = SettingsPath;
         byte[]? before = ReadBytes(path);
         var settings = ParseConfig(before, path);
-        settings[KeepDisplayPreference] = enabled;
+        change(settings);
         byte[] after = Encoding.UTF8.GetBytes(settings.ToJsonString(WriteOptions) + Environment.NewLine);
         if (!SameBytes(before, after))
             ReplaceConfig(path, before, after);
@@ -106,8 +118,8 @@ internal static class AgentSetup
         var ownership = stateBefore is null ? new Dictionary<string, HashSet<string>>()
             : JsonSerializer.Deserialize<Dictionary<string, HashSet<string>>>(stateBefore)
                 ?? throw new JsonException("Expected hook ownership data.");
-        var codexChange = PrepareAgentChange(HookConfigPath("codex"), "codex", codex, CodexEvents, ownership);
-        var claudeChange = PrepareAgentChange(HookConfigPath("claude"), "claude", claude, ClaudeEvents, ownership);
+        var codexChange = PrepareAgentChange(HookConfigPath("codex"), "codex", codex, Hooks("codex", codex), ownership);
+        var claudeChange = PrepareAgentChange(HookConfigPath("claude"), "claude", claude, Hooks("claude", claude), ownership);
         byte[]? stateAfter = ownership.Count == 0 ? null : JsonSerializer.SerializeToUtf8Bytes(ownership, WriteOptions);
         ConfigChange? stateChange = SameBytes(stateBefore, stateAfter) ? null : new(statePath, stateBefore, stateAfter);
         var pending = new[] { codexChange, claudeChange, stateChange };
@@ -151,23 +163,43 @@ internal static class AgentSetup
     {
         string path = HookConfigPath(agent);
         var hooks = ReadHookGroups(ReadBytes(path), path);
-        string command = HookCommand(agent);
-        string[] events = agent == "codex" ? CodexEvents : ClaudeEvents;
-        return events.Where(name =>
+        return Hooks(agent, enabled: true).Where(spec =>
         {
-            if (hooks[name] is null)
+            if (hooks[spec.Event] is null)
                 return true;
-            if (hooks[name] is not JsonArray groups)
-                throw new JsonException($"Expected an array for {name} in {path}.");
+            if (hooks[spec.Event] is not JsonArray groups)
+                throw new JsonException($"Expected an array for {spec.Event} in {path}.");
             return !groups.OfType<JsonObject>()
                 .SelectMany(group => (group["hooks"] as JsonArray)?.OfType<JsonObject>() ?? [])
-                .Any(handler => IsOurCommand(handler, command)
+                .Any(handler => IsOurCommand(handler, spec.Command)
                     && (agent != "codex" || handler["commandWindows"] is null
                         || JsonNode.DeepEquals(handler["commandWindows"], handler["command"])));
-        }).ToArray();
+        }).Select(spec => spec.Label).ToArray();
     }
 
-    public static bool HookScriptExists() => File.Exists(HookScriptPath);
+    public static bool HookScriptExists() => File.Exists(HookScriptPath) && File.Exists(BatteryHookPath);
+
+    /// <summary>
+    /// The hooks AgentAwake registers for an agent. The battery hook runs after every tool call,
+    /// so it is installed only on computers with a battery; removal always covers every hook.
+    /// </summary>
+    private static HookSpec[] Hooks(string agent, bool enabled)
+    {
+        string[] events = agent == "codex" ? CodexEvents : ClaudeEvents;
+        var hooks = events.Select(name => new HookSpec(name, HookCommand(agent),
+            name switch
+            {
+                "Notification" => "idle_prompt",
+                "PostToolUse" => "CronDelete|TaskStop",
+                _ => null
+            },
+            name is "Interrupt" or "SessionEnd" ? 3 : 5, name)).ToList();
+        if (!enabled || BatteryStatus.Read().HasBattery)
+            hooks.Add(new HookSpec("PostToolUse", BatteryHookCommand, "*", 5, $"PostToolUse ({BatteryHookFile})"));
+        return hooks.ToArray();
+    }
+
+    private sealed record HookSpec(string Event, string Command, string? Matcher, int Timeout, string Label);
 
     private static string HookConfigPath(string agent)
     {
@@ -181,6 +213,12 @@ internal static class AgentSetup
 
     private static string HookCommand(string agent) =>
         $"powershell.exe -NoProfile -NonInteractive -File \"{HookScriptPath.Replace('\\', '/')}\" {agent}";
+
+    private static string BatteryHookPath => Path.Combine(AppContext.BaseDirectory, BatteryHookFile);
+
+    // A bare quoted path runs the script both in Claude Code's bash and in Codex's cmd.exe /C.
+    // PowerShell would add a quarter of a second to every tool call.
+    private static string BatteryHookCommand => $"\"{BatteryHookPath.Replace('\\', '/')}\"";
 
     private static JsonObject ParseConfig(byte[]? content, string path) => content is null ? new JsonObject()
         : JsonNode.Parse(Encoding.UTF8.GetString(content).TrimStart('\uFEFF'),
@@ -197,13 +235,13 @@ internal static class AgentSetup
             : root["hooks"] as JsonObject ?? throw new JsonException($"Expected an object in the hooks property of {path}.");
     }
 
-    private static ConfigChange? PrepareAgentChange(string path, string agent, bool enabled, string[] events,
+    private static ConfigChange? PrepareAgentChange(string path, string agent, bool enabled, HookSpec[] specs,
         Dictionary<string, HashSet<string>> ownership)
     {
         path = Path.GetFullPath(path);
         if (!ownership.TryGetValue(path, out var created))
             created = new HashSet<string>();
-        var change = PrepareChange(path, agent, enabled, events, created);
+        var change = PrepareChange(path, agent, enabled, specs, created);
         if (enabled && created.Count > 0)
             ownership[path] = created;
         else
@@ -211,7 +249,7 @@ internal static class AgentSetup
         return change;
     }
 
-    private static ConfigChange? PrepareChange(string path, string agent, bool enabled, string[] events,
+    private static ConfigChange? PrepareChange(string path, string agent, bool enabled, HookSpec[] specs,
         HashSet<string> created)
     {
         byte[]? before = ReadBytes(path);
@@ -225,10 +263,11 @@ internal static class AgentSetup
             return null;
         hooks ??= new JsonObject();
 
-        string command = HookCommand(agent);
         bool changed = false;
-        foreach (string name in events)
+        foreach (var spec in specs)
         {
+            string name = spec.Event;
+            string command = spec.Command;
             var groups = hooks[name] as JsonArray;
             if (hooks.ContainsKey(name) && groups is null)
                 throw new JsonException($"Expected an array for {name} in {path}.");
@@ -264,15 +303,13 @@ internal static class AgentSetup
                 {
                     ["type"] = "command",
                     ["command"] = command,
-                    ["timeout"] = name is "Interrupt" or "SessionEnd" ? 3 : 5
+                    ["timeout"] = spec.Timeout
                 };
                 if (agent == "codex")
                     handler["commandWindows"] = command;
                 var group = new JsonObject { ["hooks"] = new JsonArray(handler) };
-                if (name == "Notification")
-                    group["matcher"] = "idle_prompt";
-                if (name == "PostToolUse")
-                    group["matcher"] = "CronDelete|TaskStop";
+                if (spec.Matcher is not null)
+                    group["matcher"] = spec.Matcher;
 
                 if (groups is null)
                 {
