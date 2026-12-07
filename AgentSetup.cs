@@ -263,9 +263,12 @@ internal static class AgentSetup
         return hooks.ToArray();
     }
 
-    // Codex passes its name so the hook can confirm that Codex trusted and ran it.
+    // Codex runs hooks in its own shell, PowerShell or cmd on Windows, so the script goes
+    // through cmd.exe, which both of them start the same way. Claude Code runs hooks in
+    // Git Bash, which would turn /d and /c into paths, so it gets the bare script path.
+    // Codex also passes its name so the hook can confirm that Codex trusted and ran it.
     private static string BatteryCommand(string agent) =>
-        agent == "codex" ? $"{BatteryHookCommand} codex" : BatteryHookCommand;
+        agent == "codex" ? $"cmd.exe /d /c {BatteryHookCommand} codex" : BatteryHookCommand;
 
     private sealed record HookSpec(string Event, string Command, string? Matcher, int Timeout, string Label);
 
@@ -284,8 +287,8 @@ internal static class AgentSetup
 
     private static string BatteryHookPath => Path.Combine(AppContext.BaseDirectory, BatteryHookFile);
 
-    // A bare quoted path runs the script both in Claude Code's bash and in Codex's cmd.exe /C.
-    // PowerShell would add a quarter of a second to every tool call.
+    // A batch script starts in a few milliseconds; PowerShell would add a quarter of a second
+    // to every tool call.
     private static string BatteryHookCommand => $"\"{BatteryHookPath.Replace('\\', '/')}\"";
 
     private static JsonObject ParseConfig(byte[]? content, string path) => content is null ? new JsonObject()
@@ -432,8 +435,8 @@ internal static class AgentSetup
     private enum HookMatch { None, Same, Earlier }
 
     /// <summary>
-    /// Whether a registered handler is this command, or the same AgentAwake script registered
-    /// with the arguments of an earlier version.
+    /// Whether a registered handler is this command, or the battery script registered in the
+    /// form an earlier version used.
     /// </summary>
     private static HookMatch Match(JsonObject handler, string command)
     {
@@ -443,8 +446,7 @@ internal static class AgentSetup
         if (string.Equals(registered, command, StringComparison.Ordinal))
             return HookMatch.Same;
         string script = BatteryHookCommand;
-        return command.StartsWith(script, StringComparison.Ordinal)
-            && (registered == script || registered.StartsWith(script + " ", StringComparison.Ordinal))
+        return command.Contains(script, StringComparison.Ordinal) && registered.Contains(script, StringComparison.Ordinal)
             ? HookMatch.Earlier : HookMatch.None;
     }
 
