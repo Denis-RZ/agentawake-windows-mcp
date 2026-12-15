@@ -6,3 +6,4 @@
 .build-location
 *.log
 *.user
+__pycache__/

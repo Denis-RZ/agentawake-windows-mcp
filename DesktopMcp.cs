@@ -36,8 +36,11 @@ internal static class DesktopMcp
         new("desktop_scroll", "Post vertical mouse wheel input to a point relative to the screenshot. Positive notches scroll up, negative notches scroll down. Verify the resulting scroll position.", """
             {"type":"object","properties":{"window":{"type":"string"},"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},"notches":{"type":"integer","minimum":-10,"maximum":10,"not":{"const":0}}},"required":["window","x","y","notches"],"additionalProperties":false}
             """),
-        new("desktop_key", "Post one navigation key to the focused control in an owned window. This uses window messages. Verify the result with inspection or a screenshot.", """
-            {"type":"object","properties":{"window":{"type":"string"},"key":{"enum":["Tab","Enter","Escape","Space","PageUp","PageDown","End","Home","Left","Up","Right","Down"]}},"required":["window","key"],"additionalProperties":false}
+        new("desktop_type", "Type text at the caret of a control, like a person at the keyboard. It replaces selected text, so press Ctrl+A first to replace everything. Pass element from the latest desktop_inspect to focus that control first. Otherwise the text goes to the focused control. A line break presses Enter. Press F2 first in a data grid cell. If the app is slow or opens a dialog, the result says how many characters were typed: type only the rest. Verify the value with desktop_inspect.", """
+            {"type":"object","properties":{"window":{"type":"string"},"text":{"type":"string","minLength":1,"maxLength":5000},"element":{"type":"integer","minimum":0}},"required":["window","text"],"additionalProperties":false}
+            """),
+        new("desktop_key", "Press one key, with optional modifiers, in the focused control of an owned window: Enter, F5, Ctrl+S, Ctrl+Shift+Left, Alt+F4. Keys: letters, digits, F1-F24, Tab, Enter, Escape, Space, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Left, Up, Right, Down, Plus, Minus, Comma, Period. To enter text, use desktop_type: a letter key alone follows the keyboard layout. Pass element from the latest desktop_inspect to focus that control first. Copy, cut and paste share the clipboard with the user's desktop and need useClipboard: true, only after the user agrees. The same applies to Copy, Cut and Paste buttons and menu items. Verify the result with inspection or a screenshot.", """
+            {"type":"object","properties":{"window":{"type":"string"},"key":{"type":"string"},"element":{"type":"integer","minimum":0},"useClipboard":{"type":"boolean","default":false}},"required":["window","key"],"additionalProperties":false}
             """),
         new("desktop_wait", "After an action, wait until all conditions match in this workspace. Use window_open with an exact title, window_closed with a previously seen window ID, or control with a window ID and an exact UI Automation name, plus an optional expected value. Read matched or timed_out and the last observation for each condition.", """
             {
@@ -181,14 +184,8 @@ internal static class DesktopMcp
                     arguments.TryGetProperty("offset", out var offset) ? offset.GetInt32() : 0));
             case "desktop_act":
                 string? text = arguments.TryGetProperty("text", out var value) ? value.GetString() : null;
-                bool completed = workspace.Act(ReadString(arguments, "window"), arguments.GetProperty("element").GetInt32(),
-                    ReadString(arguments, "action"), text);
-                return Describe(completed ? new { sent = true } : new
-                {
-                    sent = true,
-                    completed = false,
-                    hint = "The app is still handling this action. It may have opened a dialog: call desktop_windows. Check the result before you repeat the action."
-                });
+                return DescribeAction(workspace.Act(ReadString(arguments, "window"), arguments.GetProperty("element").GetInt32(),
+                    ReadString(arguments, "action"), text));
             case "desktop_screenshot":
                 byte[] image = workspace.Screenshot(ReadString(arguments, "window"));
                 return new { content = new[] { new { type = "image", data = Convert.ToBase64String(image), mimeType = "image/png" } } };
@@ -206,8 +203,19 @@ internal static class DesktopMcp
                     arguments.GetProperty("y").GetInt32(), arguments.GetProperty("notches").GetInt32());
                 return Describe(new { sent = true });
             case "desktop_key":
-                workspace.PressKey(ReadString(arguments, "window"), ReadString(arguments, "key"));
-                return Describe(new { sent = true });
+                return DescribeAction(workspace.PressKey(ReadString(arguments, "window"), OptionalElement(arguments),
+                    ReadString(arguments, "key"),
+                    arguments.TryGetProperty("useClipboard", out var useClipboard) && useClipboard.GetBoolean()));
+            case "desktop_type":
+                string typing = ReadString(arguments, "text").Replace("\r\n", "\n");
+                int typed = workspace.TypeText(ReadString(arguments, "window"), OptionalElement(arguments), typing);
+                return typed == typing.Length ? Describe(new { sent = true }) : Describe(new
+                {
+                    sent = true,
+                    completed = false,
+                    typed,
+                    hint = $"The app handled {typed} of {typing.Length} characters in time. It may have opened a dialog: call desktop_windows. Check the text, then type only the rest."
+                });
             case "desktop_wait":
                 if (arguments.ValueKind != JsonValueKind.Object)
                     throw new ArgumentException("desktop_wait requires an arguments object.");
@@ -260,6 +268,16 @@ internal static class DesktopMcp
 
         return workspace.Wait(requested, TimeSpan.FromMilliseconds(timeout));
     }
+
+    private static int? OptionalElement(JsonElement arguments) =>
+        arguments.TryGetProperty("element", out var element) ? element.GetInt32() : null;
+
+    private static object DescribeAction(bool completed) => Describe(completed ? new { sent = true } : new
+    {
+        sent = true,
+        completed = false,
+        hint = "The app is still handling this action. It may have opened a dialog: call desktop_windows. Check the result before you repeat the action."
+    });
 
     private static string? OptionalString(JsonElement item, string name) =>
         item.TryGetProperty(name, out _) ? ReadString(item, name) : null;

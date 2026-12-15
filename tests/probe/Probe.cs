@@ -97,6 +97,26 @@ static class Probe
         marks.ItemCheck += (s, e) => report("Marked " + e.Index);
         var number = new NumericUpDown { Left = 340, Top = 290, Width = 80, AccessibleName = "Number" };
         number.ValueChanged += (s, e) => report("Number " + number.Value);
+        // Keyboard: shortcuts, a mnemonic, a multi-line box and a password box.
+        var export = new ToolStripMenuItem("Export", null, (s, e) => report("Export")) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.E };
+        file.DropDownItems.Add(export);
+        form.KeyPreview = true;
+        form.KeyDown += (s, e) => { if (e.KeyCode == Keys.F5 || e.KeyCode == Keys.F10) report("Key " + e.KeyData); };
+        form.FormClosing += (s, e) => { e.Cancel = true; report("Closing"); };
+        var mnemonic = new Button { Left = 440, Top = 290, Text = "&Quick" };
+        mnemonic.Click += (s, e) => report("Quick");
+        var notes = new TextBox { Left = 20, Top = 300, Width = 160, Height = 60, Multiline = true, AccessibleName = "Notes" };
+        var secret = new TextBox { Left = 200, Top = 330, Width = 120, UseSystemPasswordChar = true, AccessibleName = "Secret" };
+        secret.TextChanged += (s, e) => report("Secret length " + secret.TextLength);
+        // The focus moves while text is typed: to the next box of a code, or to a dialog.
+        var codeA = new TextBox { Left = 340, Top = 330, Width = 40, MaxLength = 2, AccessibleName = "Code A" };
+        var codeB = new TextBox { Left = 390, Top = 330, Width = 40, MaxLength = 2, AccessibleName = "Code B" };
+        codeA.TextChanged += (s, e) => { if (codeA.TextLength == 2) codeB.Focus(); };
+        var ask = new TextBox { Left = 440, Top = 330, Width = 50, AccessibleName = "Ask" };
+        ask.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) dialog("Enter dialog"); };
+        ask.Validating += (s, e) => { if (ask.Text == "bad") { ask.Text = ""; dialog("Leave dialog"); } };
+        form.Controls.AddRange(new Control[] { mnemonic, notes, secret, codeA, codeB, ask });
+
         form.Controls.AddRange(new Control[] { palette, panel, rows, marks, number });
 
         form.Controls.AddRange(new Control[] { input, save, modal, disabled, result, check, first, second, list,

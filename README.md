@@ -28,7 +28,7 @@ Upgrading keeps open agent sessions working: setup restarts the tray, and the de
 | Server name | `agentawake-desktop` |
 | Transport | Local `stdio` |
 | Launch | `AgentAwake.exe --desktop-mcp codex` or `AgentAwake.exe --desktop-mcp claude` |
-| Main tools | `desktop_launch`, `desktop_windows`, `desktop_inspect`, `desktop_screenshot`, `desktop_act`, `desktop_wait`, `desktop_reset` |
+| Main tools | `desktop_launch`, `desktop_windows`, `desktop_inspect`, `desktop_screenshot`, `desktop_act`, `desktop_type`, `desktop_key`, `desktop_wait`, `desktop_reset` |
 | Agent instructions | [AgentAwake desktop skill](skills/agentawake-desktop/SKILL.md) |
 
 Register the server with the client you use. The path below is the default installer location.
@@ -67,7 +67,18 @@ For the underlying workflow, use `desktop_launch` with the absolute path to your
 
 `desktop_act` returns `completed: false` when the app is still busy with the action after 10 seconds. Check the windows and the result before repeating it. Input to a window that is blocked by a dialog, or to an app that does not respond, returns an error.
 
-Use screenshot-relative coordinates for `desktop_drag` and `desktop_scroll`. A drag follows a straight line from the starting control. For vertical scrolling, positive `notches` scroll up and negative `notches` scroll down. Use `desktop_key` for one navigation key such as Tab, Enter, or Escape. These tools send window messages inside the workspace. Some controls rely on system input state and may ignore them. Verify the result with a fresh inspection or screenshot.
+Use screenshot-relative coordinates for `desktop_drag` and `desktop_scroll`. A drag follows a straight line from the starting control. For vertical scrolling, positive `notches` scroll up and negative `notches` scroll down. These tools send window messages inside the workspace. Some controls rely on system input state and may ignore them. Verify the result with a fresh inspection or screenshot.
+
+Use `desktop_type` to type text, and `desktop_key` to press a key with optional modifiers, such as `Enter`, `F5`, `Ctrl+S`, or `Alt+F4`. Both go to the control that has the keyboard focus. Pass `element` from the latest inspection to focus a control first. Typing replaces selected text, so press `Ctrl+A` first to replace everything. Keyboard input works in the tested Windows Forms, WPF, Win32, and Microsoft Edge windows.
+
+Check the text after typing, because some controls change or drop it:
+
+- If the app is too slow or opens a dialog, part of the text may already be typed. The result has `completed: false` and the number of characters in `typed`, or an error says how many were typed. Continue with the rest instead of repeating the whole text.
+- A text box can limit the length of its text.
+- Press `F2` before typing in a Windows Forms `DataGridView` cell. Without it the grid drops the text.
+- A letter key follows the keyboard layout of the app. To choose an item in an open menu by its letter, use `desktop_type`.
+
+Hidden desktops share the clipboard with your desktop. `desktop_key` refuses copy, cut, and paste keys unless the agent passes `useClipboard: true`, which the tool description allows only after you agree. The server cannot recognize a Copy button or menu item, or a web page that copies text by itself, so these can still replace your clipboard.
 
 Use `desktop_wait` after an action whose result may take time. It checks all supplied conditions and returns `matched` or `timed_out` with the last observation for each condition. It can wait for an exact window title (`window_open`), for a window ID to disappear from the visible workspace (`window_closed`), or for a named UI Automation control to be visible with an optional exact `value`. Use window IDs from this MCP connection and the exact control names returned by `desktop_inspect`.
 

@@ -1,5 +1,6 @@
 using System.IO;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -169,8 +170,7 @@ internal sealed partial class HiddenWorkspace : IDisposable
                 bool canToggle = element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle);
                 bool canSetValue = element.TryGetCurrentPattern(ValuePattern.Pattern, out var value)
                     && !((ValuePattern)value).Current.IsReadOnly && !properties.IsPassword;
-                string? currentValue = value is ValuePattern pattern && !properties.IsPassword
-                    ? pattern.Current.Value : null;
+                string? currentValue = ReadValue(element);
                 bool canSelect = element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selectionItem);
                 bool? isSelected = canSelect ? ((SelectionItemPattern)selectionItem).Current.IsSelected : null;
                 string? expandState = element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expansion)
@@ -214,10 +214,24 @@ internal sealed partial class HiddenWorkspace : IDisposable
     public bool Act(string windowId, int index, string action, string? text)
     {
         var window = ResolveInputWindow(windowId);
+        var element = InspectedElement(window, index);
+        RequireResponse(window);
+        return RunAction(expired => Act(element, action, text, expired));
+    }
+
+    private AutomationElement InspectedElement(IntPtr window, int index)
+    {
         if (inspectedWindow != window || index < pageOffset || index - pageOffset >= inspectedElements.Length)
             throw new ArgumentException("Inspect this window first to get current control IDs.");
-        var element = inspectedElements[index - pageOffset];
-        RequireResponse(window);
+        return inspectedElements[index - pageOffset];
+    }
+
+    /// <summary>
+    /// Returns false if the app was still handling the action when the time limit passed. An action that
+    /// reports progress gets more time for as long as it advances.
+    /// </summary>
+    private bool RunAction(Action<CancellationToken> action, Func<int>? progress = null)
+    {
         using var limit = new CancellationTokenSource();
         var expired = limit.Token;
         bool completed = true;
@@ -225,9 +239,9 @@ internal sealed partial class HiddenWorkspace : IDisposable
         {
             RunLimited(() =>
             {
-                Act(element, action, text, expired);
+                action(expired);
                 return true;
-            }, ActionTimeout);
+            }, ActionTimeout, progress);
         }
         catch (TimeoutException)
         {
@@ -324,6 +338,19 @@ internal sealed partial class HiddenWorkspace : IDisposable
             throw new InvalidOperationException("The item is out of view. Scroll the list to it with desktop_scroll, then inspect again.");
         }
         return action == "invoke" && ClickElement(element, expired);
+    }
+
+    private static string? ReadValue(AutomationElement element)
+    {
+        var properties = element.Current;
+        if (properties.IsPassword)
+            return null;
+        if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value))
+            return ((ValuePattern)value).Current.Value;
+        // A classic multi-line box has text, but no value.
+        return properties.ClassName.Contains("EDIT", StringComparison.OrdinalIgnoreCase)
+            && element.TryGetCurrentPattern(TextPattern.Pattern, out var text)
+            ? ((TextPattern)text).DocumentRange.GetText(-1) : null;
     }
 
     private static bool IsSelected(AutomationElement element) =>
@@ -517,35 +544,6 @@ internal sealed partial class HiddenWorkspace : IDisposable
             PostInput(target, MouseWheel, delta, position);
     }
 
-    public void PressKey(string windowId, string key)
-    {
-        uint code = key switch
-        {
-            "Tab" => 0x09, "Enter" => 0x0D, "Escape" => 0x1B, "Space" => 0x20,
-            "PageUp" => 0x21, "PageDown" => 0x22, "End" => 0x23, "Home" => 0x24,
-            "Left" => 0x25, "Up" => 0x26, "Right" => 0x27, "Down" => 0x28,
-            _ => throw new ArgumentException("Use a key listed by desktop_key.")
-        };
-        var window = ResolveInputWindow(windowId);
-        uint thread = Native.GetWindowThreadProcessId(window, out _);
-        var info = new Native.GuiThreadInfo { Size = (uint)Marshal.SizeOf<Native.GuiThreadInfo>() };
-        if (thread == 0 || !Native.GetGUIThreadInfo(thread, ref info))
-            throw new InvalidOperationException("Could not read the selected window's keyboard focus.");
-        var target = info.Focus == IntPtr.Zero ? window : info.Focus;
-        if (target != window && !Native.IsChild(window, target))
-            throw new InvalidOperationException("Keyboard focus is in a different window. Select that window first.");
-
-        const uint scanCodeWithPrefix = 4; // MAPVK_VK_TO_VSC_EX
-        uint scan = Native.MapVirtualKey(code, scanCodeWithPrefix);
-        uint flags = 1 | ((scan & 0xff) << 16);
-        if ((scan & 0xff00) == 0xe000)
-            flags |= 1u << 24;
-
-        ClearInspection();
-        PostInput(target, KeyDown, code, new IntPtr(unchecked((int)flags)));
-        PostInput(target, KeyUp, code, new IntPtr(unchecked((int)(flags | 0xc0000000))));
-    }
-
     private (IntPtr Target, Native.NativePoint Client) FindPointerTarget(IntPtr target, Native.NativePoint screen)
     {
         while (true)
@@ -691,15 +689,22 @@ internal sealed partial class HiddenWorkspace : IDisposable
     }
 
     /// <summary>Runs a UI Automation call that the app may never answer, so the server itself cannot hang.</summary>
-    private T RunLimited<T>(Func<T> call, TimeSpan timeout)
+    private T RunLimited<T>(Func<T> call, TimeSpan timeout, Func<int>? progress = null)
     {
-        try
+        var task = RunOnDesktop(call);
+        long started = Stopwatch.GetTimestamp();
+        for (int before = 0; ;)
         {
-            return RunOnDesktop(call).WaitAsync(timeout).GetAwaiter().GetResult();
-        }
-        catch (TimeoutException)
-        {
-            throw new TimeoutException("The application did not answer in time. Wait for it, or call desktop_reset.");
+            try
+            {
+                return task.WaitAsync(timeout).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
+            {
+                if (progress?.Invoke() is not int now || now <= before || Stopwatch.GetElapsedTime(started) > TypingTimeout)
+                    throw new TimeoutException("The application did not answer in time. Wait for it, or call desktop_reset.");
+                before = now;
+            }
         }
     }
 
@@ -823,14 +828,6 @@ internal sealed partial class HiddenWorkspace : IDisposable
         public struct NativePoint { public int X, Y; }
 
         [StructLayout(LayoutKind.Sequential)]
-        public struct GuiThreadInfo
-        {
-            public uint Size, Flags;
-            public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
-            public Rect CaretRect;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
         public struct BasicLimits
         {
             public long ProcessUserTime, JobUserTime;
@@ -873,10 +870,22 @@ internal sealed partial class HiddenWorkspace : IDisposable
         public static extern int GetWindowText(IntPtr window, StringBuilder title, int size);
         [DllImport("user32.dll")]
         public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool AttachThreadInput(uint thread, uint target, bool attach);
         [DllImport("user32.dll")]
-        public static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+        public static extern IntPtr GetFocus();
+        [DllImport("user32.dll")]
+        public static extern IntPtr SetFocus(IntPtr window);
+        [DllImport("user32.dll")]
+        public static extern bool GetKeyboardState(byte[] keys);
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SetKeyboardState(byte[] keys);
         [DllImport("user32.dll")]
         public static extern bool IsChild(IntPtr parent, IntPtr child);
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetKeyboardLayout(uint thread);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int ToUnicodeEx(uint code, uint scan, byte[] keys, [Out] char[] text, int size, uint flags, IntPtr layout);
         [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
         public static extern uint MapVirtualKey(uint code, uint mapType);
         [DllImport("user32.dll", SetLastError = true)]

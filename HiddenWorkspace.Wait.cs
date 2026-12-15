@@ -130,8 +130,7 @@ internal sealed partial class HiddenWorkspace
                     if (condition.Value is null)
                         return new(condition, true, "control_matched", window);
 
-                    string? value = !properties.IsPassword && candidate.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern)
-                        ? ((ValuePattern)pattern).Current.Value : null;
+                    string? value = ReadValue(candidate);
                     if (values.Count < 4)
                         values.Add(value);
                     if (value == condition.Value)
