@@ -18,12 +18,15 @@ internal sealed partial class AwakeTray
     private LowBatteryStop? stopping;
     // False after the user cancelled a stop, until the charger is connected or the level rises above the threshold.
     private bool batteryArmed = true;
+    private bool batteryLow;
+    private static readonly TimeSpan SleepGap = TimeSpan.FromSeconds(30);
 
     private sealed class LowBatteryStop(bool test, SuspendAction action, TimeSpan wait, LowBatteryWarningForm warning)
     {
         public bool Test { get; } = test;
         public SuspendAction Action { get; } = action;
-        public long Started { get; } = Stopwatch.GetTimestamp();
+        public long Started { get; set; } = Stopwatch.GetTimestamp();
+        public long Checked { get; set; } = Stopwatch.GetTimestamp();
         public TimeSpan Wait { get; } = wait;
         public LowBatteryWarningForm Warning { get; } = warning;
         public long? AllStopped { get; set; }
@@ -94,6 +97,7 @@ internal sealed partial class AwakeTray
             return;
         }
         bool low = battery.OnBattery && battery.Percent is int level && level <= lowBattery.Percent;
+        batteryLow = low && lowBattery.Enabled && batteryArmed;
         if (!low)
         {
             batteryArmed = true;
@@ -123,6 +127,17 @@ internal sealed partial class AwakeTray
             tray.ShowBalloonTip(0, "AgentAwake", text.LowBattery.CancelledCharger, ToolTipIcon.Info);
             return;
         }
+
+        if (Stopwatch.GetElapsedTime(stop.Checked) > SleepGap)
+        {
+            // The computer slept through part of the countdown. Start it again, so that
+            // waking the computer leaves time to cancel or to connect the charger.
+            stop.Started = Stopwatch.GetTimestamp();
+            stop.AllStopped = null;
+            stop.NoticeWritten = false; // The notice names the deadline.
+            Log("Low-battery countdown restarted after sleep");
+        }
+        stop.Checked = Stopwatch.GetTimestamp();
 
         TimeSpan elapsed = Stopwatch.GetElapsedTime(stop.Started);
         TimeSpan untilDeadline = stop.Wait - elapsed;

@@ -578,6 +578,8 @@ internal sealed partial class AwakeTray : ApplicationContext
             finishedAt = Stopwatch.GetTimestamp();
     }
 
+    private static readonly TimeSpan UnownedTurnLimit = TimeSpan.FromHours(12);
+
     private void Tick()
     {
         RemoveExitedClaudeWork();
@@ -587,6 +589,12 @@ internal sealed partial class AwakeTray : ApplicationContext
             {
                 RemoveTurn(key);
                 Log($"{key.Agent} process exited, active={active.Count}");
+            }
+            else if (turn.Owner is null && DateTime.Now - turn.Started > UnownedTurnLimit)
+            {
+                // Without a known process there is nothing to show that the agent was closed.
+                RemoveTurn(key);
+                Log($"{key.Agent} turn without a known process expired, active={active.Count}");
             }
         }
         CheckLowBattery();
@@ -606,7 +614,8 @@ internal sealed partial class AwakeTray : ApplicationContext
         TimeSpan remaining = finishedAt is long start ? grace - Stopwatch.GetElapsedTime(start) : TimeSpan.Zero;
         bool waiting = remaining > TimeSpan.Zero;
         bool pending = pendingClaude.Count > 0;
-        bool wanted = working || waiting || pending;
+        // Scheduled or background work alone must not drain a low battery.
+        bool wanted = working || ((waiting || pending) && !batteryLow);
         bool keepDisplay = display.Checked && (working || (waiting && !pending));
         if (wanted && (request is null || request.KeepDisplay != keepDisplay))
         {

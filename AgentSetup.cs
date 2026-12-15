@@ -22,7 +22,9 @@ internal static class AgentSetup
 
     private static readonly JsonSerializerOptions WriteOptions = new(JsonSerializerOptions.Default)
     {
-        WriteIndented = true
+        WriteIndented = true,
+        // Keep other people's commands readable: the default also escapes quotes, & and every non-English letter.
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
     public static int Run(string[] args)
@@ -134,6 +136,11 @@ internal static class AgentSetup
             {
                 if (change is null)
                     continue;
+                // Rewriting the file drops its comments and layout, so keep the version from before our hooks.
+                string backup = change.Path + ".agentawake.bak";
+                if (change != stateChange && change.Before is not null && !File.Exists(backup)
+                    && !Encoding.UTF8.GetString(change.Before).Contains(Path.GetFileName(HookScriptPath), StringComparison.Ordinal))
+                    File.WriteAllBytes(backup, change.Before);
                 ReplaceConfig(change.Path, change.Before, change.After);
                 applied.Push(change);
             }
@@ -283,7 +290,22 @@ internal static class AgentSetup
     private static string HookScriptPath => Path.Combine(AppContext.BaseDirectory, "Hook.ps1");
 
     private static string HookCommand(string agent) =>
-        $"powershell.exe -NoProfile -NonInteractive -File \"{HookScriptPath.Replace('\\', '/')}\" {agent}";
+        $"powershell.exe -NoProfile -NonInteractive {(ScriptsAllowed() ? "" : "-ExecutionPolicy Bypass ")}{HookArguments(agent)}";
+
+    private static string HookArguments(string agent) => $"-File \"{HookScriptPath.Replace('\\', '/')}\" {agent}";
+
+    /// <summary>
+    /// Windows blocks scripts for a user until a policy allows them. Where one does, the hook keeps the
+    /// command without Bypass, because Codex asks the user to review a hook again after any change to it.
+    /// </summary>
+    private static bool ScriptsAllowed()
+    {
+        const string path = @"Software\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell";
+        using var user = Registry.CurrentUser.OpenSubKey(path);
+        using var machine = Registry.LocalMachine.OpenSubKey(path);
+        string? policy = user?.GetValue("ExecutionPolicy") as string ?? machine?.GetValue("ExecutionPolicy") as string;
+        return policy?.ToLowerInvariant() is "remotesigned" or "unrestricted" or "bypass";
+    }
 
     private static string BatteryHookPath => Path.Combine(AppContext.BaseDirectory, BatteryHookFile);
 
@@ -435,8 +457,8 @@ internal static class AgentSetup
     private enum HookMatch { None, Same, Earlier }
 
     /// <summary>
-    /// Whether a registered handler is this command, or the battery script registered in the
-    /// form an earlier version used.
+    /// Whether a registered handler is this command, or the same script registered in another
+    /// form: by an earlier version, or under a different PowerShell execution policy.
     /// </summary>
     private static HookMatch Match(JsonObject handler, string command)
     {
@@ -445,8 +467,8 @@ internal static class AgentSetup
             return HookMatch.None;
         if (string.Equals(registered, command, StringComparison.Ordinal))
             return HookMatch.Same;
-        string script = BatteryHookCommand;
-        return command.Contains(script, StringComparison.Ordinal) && registered.Contains(script, StringComparison.Ordinal)
+        return new[] { BatteryHookCommand, HookArguments("claude"), HookArguments("codex") }.Any(script =>
+            command.Contains(script, StringComparison.Ordinal) && registered.Contains(script, StringComparison.Ordinal))
             ? HookMatch.Earlier : HookMatch.None;
     }
 
