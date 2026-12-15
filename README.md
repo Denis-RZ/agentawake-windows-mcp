@@ -63,6 +63,10 @@ For the underlying workflow, use `desktop_launch` with the absolute path to your
 
 `desktop_windows` includes untitled windows. Use `ownerId` to identify a dialog attached to another window. To change a list selection, inspect the list or expand the drop-down with `desktop_act`, re-inspect, and call `select` on an item with `canSelect`. After the action, use `isSelected` on the item or `selectedItems` / `value` on the list to verify the result when the app exposes those properties.
 
+`desktop_inspect` also reports whether a control is `enabled` and the `bounds` of its visible part in the window's screenshot. The center of `bounds` works with `desktop_click`. A control in an open menu or a child window is listed under its owner with a `window` ID instead of `bounds`. `desktop_act` works on it directly. To click it by coordinates, inspect or capture that window.
+
+`desktop_act` returns `completed: false` when the app is still busy with the action after 10 seconds. Check the windows and the result before repeating it. Input to a window that is blocked by a dialog, or to an app that does not respond, returns an error.
+
 Use screenshot-relative coordinates for `desktop_drag` and `desktop_scroll`. A drag follows a straight line from the starting control. For vertical scrolling, positive `notches` scroll up and negative `notches` scroll down. Use `desktop_key` for one navigation key such as Tab, Enter, or Escape. These tools send window messages inside the workspace. Some controls rely on system input state and may ignore them. Verify the result with a fresh inspection or screenshot.
 
 Use `desktop_wait` after an action whose result may take time. It checks all supplied conditions and returns `matched` or `timed_out` with the last observation for each condition. It can wait for an exact window title (`window_open`), for a window ID to disappear from the visible workspace (`window_closed`), or for a named UI Automation control to be visible with an optional exact `value`. Use window IDs from this MCP connection and the exact control names returned by `desktop_inspect`.
@@ -84,6 +88,16 @@ For large windows, pass the `nextOffset` from `desktop_inspect` as `offset` to r
 Each connection owns a Win32 desktop and a Windows job object for its app processes. Actions and captures require a window owned by that connection. The workspace runs under your Windows account, so its app processes have normal access to your files. It provides desktop separation for trusted local applications. Apps that require elevated privileges, physical keyboard or mouse input, or reuse an existing process on another desktop need a different test environment.
 
 Window capture depends on the application renderer. The tested WinForms window returned its full contents. In the tested WPF window, accessibility controls worked and the PNG contained a blank client area. Use control inspection to check the outcome in that case.
+
+Windows Forms on modern .NET can report tab names and positions shifted by one when it has a tab control. After selecting a tab, check the page that opened.
+
+## Test AgentAwake itself
+
+`tests/run.py` starts a small Windows Forms app on a hidden desktop, as .NET Framework and as modern .NET, and compares what each action did in the app with what the server reported. It needs Python 3 and a .NET SDK.
+
+```
+python tests/run.py C:\path\to\AgentAwake.exe
+```
 
 ## AgentAwake, Windows-MCP, and Anode
 

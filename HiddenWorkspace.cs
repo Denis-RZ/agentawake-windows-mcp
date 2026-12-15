@@ -15,7 +15,12 @@ internal sealed partial class HiddenWorkspace : IDisposable
     private const uint MouseMove = 0x0200, LeftButtonDown = 0x0201, LeftButtonUp = 0x0202, MouseWheel = 0x020A;
     private const uint KeyDown = 0x0100, KeyUp = 0x0101;
     private const uint LeftButtonHeld = 1;
+    private const uint ButtonClick = 0x00F5; // BM_CLICK
+    private const int HotKeyAlreadyRegistered = 1409;
+    private const uint ParentWindow = 1, RootWindow = 2; // GA_PARENT, GA_ROOT
     private const int WheelDelta = 120;
+    private static readonly TimeSpan InspectTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan ActionTimeout = TimeSpan.FromSeconds(10);
     private const uint CreateSuspendedWithoutConsole = 0x08000004;
     private SafeFileHandle job;
     private readonly IntPtr originalDesktop;
@@ -121,31 +126,44 @@ internal sealed partial class HiddenWorkspace : IDisposable
 
     public object Inspect(string windowId, int offset)
     {
-        const int pageSize = 150;
         var window = ResolveWindow(windowId);
         if (offset < 0 || (offset > 0 && (inspectedWindow != window || offset >= inspection.Length)))
             throw new ArgumentException("Start at offset 0 and use nextOffset from desktop_inspect.");
-        inspectedElements = [];
+        RequireResponse(window);
+        var controls = inspection;
         if (offset == 0)
-        {
             ClearInspection();
-            var root = AutomationElement.FromHandle(window);
-            inspection = root.FindAll(TreeScope.Descendants, Condition.TrueCondition)
-                .Cast<AutomationElement>().ToArray();
-            inspectedWindow = window;
-        }
+        else
+            inspectedElements = [];
+        var page = RunLimited(() => ReadPage(window, offset, offset == 0 ? null : controls), InspectTimeout);
+        inspectedWindow = window;
+        inspection = page.Controls;
         pageOffset = offset;
+        inspectedElements = page.Elements;
+        return new { window = windowId, elements = page.Descriptions, nextOffset = page.NextOffset };
+    }
+
+    private (AutomationElement[] Controls, AutomationElement[] Elements, List<object> Descriptions, int? NextOffset)
+        ReadPage(IntPtr window, int offset, AutomationElement[]? controls)
+    {
+        const int pageSize = 150;
+        using var dpi = new WindowDpiScope(window);
+        var root = AutomationElement.FromHandle(window);
+        controls ??= root.FindAll(TreeScope.Descendants, Condition.TrueCondition)
+            .Cast<AutomationElement>().ToArray();
         var elements = new List<AutomationElement>();
         var result = new List<object>();
         int index = offset;
-        for (; index < inspection.Length && elements.Count < pageSize; index++)
+        var hosts = new Dictionary<string, IntPtr>(); // Controls with the same parent are in the same window.
+        for (; index < controls.Length && elements.Count < pageSize; index++)
         {
-            var element = inspection[index];
+            var element = controls[index];
             try
             {
                 var properties = element.Current;
                 if (!OwnsProcess((uint)properties.ProcessId))
                     continue;
+                var (visible, owner) = Locate(element, HostWindow(element, hosts));
                 string type = properties.ControlType.ProgrammaticName.Replace("ControlType.", "");
                 bool canInvoke = element.TryGetCurrentPattern(InvokePattern.Pattern, out _);
                 bool canToggle = element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle);
@@ -168,6 +186,10 @@ internal sealed partial class HiddenWorkspace : IDisposable
                     element = offset + elements.Count,
                     name = properties.Name,
                     type,
+                    enabled = properties.IsEnabled || IsUsable(element),
+                    bounds = owner == window ? ScreenshotBounds(window, visible) : null,
+                    // Menus and child windows are listed under their owner, but have their own screenshot.
+                    window = owner == window || owner == IntPtr.Zero ? null : owner.ToString("X"),
                     value = currentValue,
                     toggleState = canToggle ? ((TogglePattern)toggle).Current.ToggleState.ToString() : null,
                     canInvoke,
@@ -185,44 +207,229 @@ internal sealed partial class HiddenWorkspace : IDisposable
                 // A control may disappear while the app updates its window.
             }
         }
-        inspectedElements = elements.ToArray();
-        return new { window = windowId, elements = result, nextOffset = index < inspection.Length ? (int?)index : null };
+        return (controls, elements.ToArray(), result, index < controls.Length ? index : null);
     }
 
-    public void Act(string windowId, int index, string action, string? text)
+    /// <summary>Returns false if the app was still handling the action when the time limit passed.</summary>
+    public bool Act(string windowId, int index, string action, string? text)
     {
-        var window = ResolveWindow(windowId);
+        var window = ResolveInputWindow(windowId);
         if (inspectedWindow != window || index < pageOffset || index - pageOffset >= inspectedElements.Length)
             throw new ArgumentException("Inspect this window first to get current control IDs.");
         var element = inspectedElements[index - pageOffset];
-        if (!OwnsProcess((uint)element.Current.ProcessId))
-            throw new InvalidOperationException("The control no longer belongs to this workspace.");
-
-        switch (action)
+        RequireResponse(window);
+        using var limit = new CancellationTokenSource();
+        var expired = limit.Token;
+        bool completed = true;
+        try
         {
-            case "invoke" when element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke):
-                ((InvokePattern)invoke).Invoke();
-                break;
-            case "toggle" when element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle):
-                ((TogglePattern)toggle).Toggle();
-                break;
-            case "select" when element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection):
-                SelectItem((SelectionItemPattern)selection);
-                break;
-            case "expand" when element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand):
-                ((ExpandCollapsePattern)expand).Expand();
-                break;
-            case "collapse" when element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var collapse):
-                ((ExpandCollapsePattern)collapse).Collapse();
-                break;
-            case "set_value" when text is not null && !element.Current.IsPassword
-                && element.TryGetCurrentPattern(ValuePattern.Pattern, out var value):
-                ((ValuePattern)value).SetValue(text);
-                break;
-            default:
-                throw new ArgumentException("This action is unavailable for the selected control.");
+            RunLimited(() =>
+            {
+                Act(element, action, text, expired);
+                return true;
+            }, ActionTimeout);
+        }
+        catch (TimeoutException)
+        {
+            // Stop a delayed action that has not reached the app yet, so that a retry cannot repeat it.
+            limit.Cancel();
+            completed = false;
         }
         ClearInspection();
+        return completed;
+    }
+
+    private void Act(AutomationElement element, string action, string? text, CancellationToken expired)
+    {
+        if (!OwnsProcess((uint)element.Current.ProcessId))
+            throw new InvalidOperationException("The control no longer belongs to this workspace.");
+        if (!IsUsable(element))
+            throw new InvalidOperationException("The control is disabled.");
+        if (Locate(element, HostWindow(element)).Root is var root && root != IntPtr.Zero)
+            RequireInput(root);
+
+        Action run = action switch
+        {
+            "invoke" when element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)
+                => ((InvokePattern)invoke).Invoke,
+            "toggle" when element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)
+                => ((TogglePattern)toggle).Toggle,
+            "select" when element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection)
+                => () => SelectItem((SelectionItemPattern)selection),
+            "expand" when element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand)
+                => ((ExpandCollapsePattern)expand).Expand,
+            "collapse" when element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var collapse)
+                => ((ExpandCollapsePattern)collapse).Collapse,
+            "set_value" when text is not null && !element.Current.IsPassword
+                && element.TryGetCurrentPattern(ValuePattern.Pattern, out var value)
+                => () => ((ValuePattern)value).SetValue(text),
+            _ => throw new ArgumentException(
+                "This action is unavailable for the selected control. If it has bounds, use desktop_click at their center.")
+        };
+        if (action == "select" && IsSelected(element))
+            return;
+
+        if (action is not ("invoke" or "toggle" or "select") || !PostAction(element, action, expired))
+        {
+            expired.ThrowIfCancellationRequested();
+            try
+            {
+                run();
+            }
+            catch (Win32Exception error) when (error.NativeErrorCode == HotKeyAlreadyRegistered
+                && action is "invoke" or "toggle" or "select")
+            {
+                // UI Automation focuses classic controls through a temporary hot key, which
+                // fails on a hidden desktop before the control receives the action.
+                if (!(action == "select" && IsSelected(element)) && !ClickElement(element, expired))
+                    throw;
+            }
+        }
+
+        if (action == "select" && !WaitUntilSelected(element))
+            throw new InvalidOperationException("The app did not select this item. Inspect the window to see what changed.");
+    }
+
+    /// <summary>
+    /// Acts on classic and Windows Forms controls with window messages. Their UI Automation
+    /// providers need the input focus, or block until a dialog opened by the click closes.
+    /// </summary>
+    private bool PostAction(AutomationElement element, string action, CancellationToken expired)
+    {
+        var properties = element.Current;
+        // Screen readers' older interface, used by Windows Forms toolbars, reports no framework.
+        if (properties.FrameworkId is not ("WinForm" or "Win32" or ""))
+            return false;
+        var handle = new IntPtr(properties.NativeWindowHandle);
+        if (handle != IntPtr.Zero && properties.ClassName.Contains("BUTTON", StringComparison.OrdinalIgnoreCase))
+        {
+            expired.ThrowIfCancellationRequested();
+            PostInput(handle, ButtonClick, 0, IntPtr.Zero);
+            return true;
+        }
+        if (action == "select")
+        {
+            // Selecting in a classic list box changes the list without telling the app. A click does
+            // both, but in a list with check boxes it can also change the check mark.
+            var parent = TreeWalker.RawViewWalker.GetParent(element);
+            if (parent?.Current.ClassName.Contains("LISTBOX", StringComparison.OrdinalIgnoreCase) != true
+                || element.TryGetCurrentPattern(TogglePattern.Pattern, out _))
+                return false;
+            if (ClickElement(element, expired))
+                return true;
+            if (element.TryGetCurrentPattern(ScrollItemPattern.Pattern, out var scroll))
+                ((ScrollItemPattern)scroll).ScrollIntoView();
+            if (ClickElement(element, expired))
+                return true;
+            throw new InvalidOperationException("The item is out of view. Scroll the list to it with desktop_scroll, then inspect again.");
+        }
+        return action == "invoke" && ClickElement(element, expired);
+    }
+
+    private static bool IsSelected(AutomationElement element) =>
+        ((SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern)).Current.IsSelected;
+
+    private static bool WaitUntilSelected(AutomationElement element)
+    {
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                if (IsSelected(element))
+                    return true;
+            }
+            catch (Exception error) when (error is ElementNotAvailableException or InvalidOperationException)
+            {
+                return true; // The app replaced the item or closed its list in response.
+            }
+            Thread.Sleep(50);
+        }
+        return false;
+    }
+
+    /// <summary>The arrows of a Windows Forms number box report that they are disabled even when they work.</summary>
+    private static bool IsUsable(AutomationElement element)
+    {
+        var properties = element.Current;
+        if (properties.IsEnabled || properties.ControlType != ControlType.Button || properties.FrameworkId != "WinForm")
+            return properties.IsEnabled;
+        var parent = TreeWalker.RawViewWalker.GetParent(element)?.Current;
+        return parent?.ControlType == ControlType.Spinner && parent.Value.IsEnabled;
+    }
+
+    /// <summary>
+    /// Finds the visible part of a control in screen coordinates and the top-level window it is in.
+    /// Read the coordinates in the DPI context of that window: otherwise Windows scales some controls
+    /// of an app that is not DPI aware, but not others.
+    /// </summary>
+    private static (Native.Rect? Visible, IntPtr Root) Locate(AutomationElement element, IntPtr host)
+    {
+        if (host == IntPtr.Zero)
+            return (null, IntPtr.Zero);
+        var root = Native.GetAncestor(host, RootWindow);
+        using var dpi = new WindowDpiScope(root);
+        var properties = element.Current;
+        var bounds = properties.BoundingRectangle;
+        if (properties.IsOffscreen || bounds.IsEmpty)
+            return (null, root);
+
+        var visible = new Native.Rect
+        {
+            Left = (int)bounds.Left, Top = (int)bounds.Top, Right = (int)bounds.Right, Bottom = (int)bounds.Bottom
+        };
+        // A control can extend past the panels around it, where the pointer would reach something else.
+        for (var window = host; window != IntPtr.Zero; window = Native.GetAncestor(window, ParentWindow))
+        {
+            var corner = new Native.NativePoint();
+            if (!Native.GetClientRect(window, out var client) || !Native.ClientToScreen(window, ref corner))
+                return (null, root);
+            visible.Left = Math.Max(visible.Left, corner.X);
+            visible.Top = Math.Max(visible.Top, corner.Y);
+            visible.Right = Math.Min(visible.Right, corner.X + client.Right);
+            visible.Bottom = Math.Min(visible.Bottom, corner.Y + client.Bottom);
+            if (window == root)
+                break;
+        }
+        return visible.Right > visible.Left && visible.Bottom > visible.Top ? (visible, root) : (null, root);
+    }
+
+    private static IntPtr HostWindow(AutomationElement element, Dictionary<string, IntPtr>? known = null)
+    {
+        int handle = element.Current.NativeWindowHandle;
+        if (handle != 0)
+            return new IntPtr(handle);
+        if (TreeWalker.RawViewWalker.GetParent(element) is not { } parent)
+            return IntPtr.Zero;
+        if (known is null)
+            return HostWindow(parent);
+        string id = string.Join('.', parent.GetRuntimeId());
+        if (!known.TryGetValue(id, out var host))
+            known[id] = host = HostWindow(parent, known);
+        return host;
+    }
+
+    private static ElementBounds? ScreenshotBounds(IntPtr window, Native.Rect? visible)
+    {
+        using var dpi = new WindowDpiScope(window);
+        return visible is { } area && Native.GetWindowRect(window, out var frame)
+            ? new(area.Left - frame.Left, area.Top - frame.Top, area.Right - area.Left, area.Bottom - area.Top) : null;
+    }
+
+    /// <summary>Clicks the visible part of a control through its own window, whatever lies above it.</summary>
+    private bool ClickElement(AutomationElement element, CancellationToken expired)
+    {
+        var (visible, root) = Locate(element, HostWindow(element));
+        if (visible is not { } area)
+            return false;
+        using var dpi = new WindowDpiScope(root);
+        var host = HostWindow(element);
+        int width = area.Right - area.Left, height = area.Bottom - area.Top;
+        // A link label can be much wider than its text, which starts at the left.
+        int x = element.Current.ControlType == ControlType.Hyperlink ? Math.Min(width, height) / 2 : width / 2;
+        var client = ToClientPoint(host, new Native.NativePoint { X = area.Left + x, Y = area.Top + height / 2 });
+        expired.ThrowIfCancellationRequested();
+        PostClick(host, client);
+        return true;
     }
 
     private void SelectItem(SelectionItemPattern selection)
@@ -239,7 +446,6 @@ internal sealed partial class HiddenWorkspace : IDisposable
             && container.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var pattern)
             && ((ExpandCollapsePattern)pattern).Current.ExpandCollapseState == ExpandCollapseState.Expanded)
         {
-            ClearInspection();
             ((ExpandCollapsePattern)pattern).Collapse();
         }
 
@@ -248,11 +454,17 @@ internal sealed partial class HiddenWorkspace : IDisposable
 
     public void Click(string windowId, int x, int y)
     {
-        var window = ResolveWindow(windowId);
+        var window = ResolveInputWindow(windowId);
         using var dpi = new WindowDpiScope(window);
         var (target, client) = FindPointerTarget(window, ScreenshotPoint(window, x, y));
-        var position = PackPoint(client);
         ClearInspection();
+        PostClick(target, client);
+    }
+
+    private void PostClick(IntPtr target, Native.NativePoint client)
+    {
+        var position = PackPoint(client);
+        PostInput(target, MouseMove, 0, position); // Links react only to a pointer that is already over them.
         PostInput(target, LeftButtonDown, LeftButtonHeld, position);
         PostInput(target, LeftButtonUp, 0, position);
     }
@@ -260,7 +472,7 @@ internal sealed partial class HiddenWorkspace : IDisposable
     public void Drag(string windowId, int fromX, int fromY, int toX, int toY)
     {
         const int steps = 8;
-        var window = ResolveWindow(windowId);
+        var window = ResolveInputWindow(windowId);
         using var dpi = new WindowDpiScope(window);
         var (target, start) = FindPointerTarget(window, ScreenshotPoint(window, fromX, fromY));
         var endScreen = ScreenshotPoint(window, toX, toY);
@@ -294,7 +506,7 @@ internal sealed partial class HiddenWorkspace : IDisposable
     {
         if (notches == 0 || notches is < -10 or > 10)
             throw new ArgumentException("Use between -10 and 10 nonzero wheel notches.");
-        var window = ResolveWindow(windowId);
+        var window = ResolveInputWindow(windowId);
         using var dpi = new WindowDpiScope(window);
         var screen = ScreenshotPoint(window, x, y);
         var (target, _) = FindPointerTarget(window, screen);
@@ -314,7 +526,7 @@ internal sealed partial class HiddenWorkspace : IDisposable
             "Left" => 0x25, "Up" => 0x26, "Right" => 0x27, "Down" => 0x28,
             _ => throw new ArgumentException("Use a key listed by desktop_key.")
         };
-        var window = ResolveWindow(windowId);
+        var window = ResolveInputWindow(windowId);
         uint thread = Native.GetWindowThreadProcessId(window, out _);
         var info = new Native.GuiThreadInfo { Size = (uint)Marshal.SizeOf<Native.GuiThreadInfo>() };
         if (thread == 0 || !Native.GetGUIThreadInfo(thread, ref info))
@@ -340,13 +552,32 @@ internal sealed partial class HiddenWorkspace : IDisposable
         {
             var client = ToClientPoint(target, screen);
             RequireClientPoint(target, client);
-            var child = Native.ChildWindowFromPointEx(target, client, 7);
-            if (child == IntPtr.Zero || child == target)
+            var child = ChildAt(target, screen);
+            if (child == IntPtr.Zero)
                 return (target, client);
             if (!OwnsWindow(child))
                 throw new InvalidOperationException("The selected control is outside this workspace.");
             target = child;
         }
+    }
+
+    /// <summary>Finds the child that would receive the pointer, looking through group boxes as Windows does.</summary>
+    private static IntPtr ChildAt(IntPtr parent, Native.NativePoint screen)
+    {
+        const uint firstChild = 5, nextSibling = 2, hitTest = 0x0084;
+        const int extendedStyle = -20, transparentStyle = 0x20;
+        for (var child = Native.GetWindow(parent, firstChild); child != IntPtr.Zero; child = Native.GetWindow(child, nextSibling))
+        {
+            if (!Native.IsWindowVisible(child) || !Native.IsWindowEnabled(child)
+                || (Native.GetWindowLong(child, extendedStyle) & transparentStyle) != 0
+                || !Native.GetWindowRect(child, out var frame)
+                || screen.X < frame.Left || screen.X >= frame.Right || screen.Y < frame.Top || screen.Y >= frame.Bottom)
+                continue;
+            if (Native.SendMessageTimeout(child, hitTest, IntPtr.Zero, PackPoint(screen), 3, 1000, out var hit) == IntPtr.Zero
+                || unchecked((int)hit.ToUInt64()) != -1) // HTTRANSPARENT
+                return child;
+        }
+        return IntPtr.Zero;
     }
 
     private static Native.NativePoint ScreenshotPoint(IntPtr window, int x, int y)
@@ -404,8 +635,7 @@ internal sealed partial class HiddenWorkspace : IDisposable
             IntPtr dc = graphics.GetHdc();
             try
             {
-                if (Native.SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 3, 3000, out _) == IntPtr.Zero)
-                    throw new InvalidOperationException("The application did not respond to window capture.");
+                RequireResponse(window);
                 if (!OwnsWindow(window) || !Native.PrintWindow(window, dc, 0) || !OwnsWindow(window))
                     throw new InvalidOperationException("The workspace window could not be captured.");
             }
@@ -439,6 +669,69 @@ internal sealed partial class HiddenWorkspace : IDisposable
         inspectedWindow = IntPtr.Zero;
         inspection = [];
         inspectedElements = [];
+    }
+
+    private IntPtr ResolveInputWindow(string id)
+    {
+        var window = ResolveWindow(id);
+        RequireInput(window);
+        return window;
+    }
+
+    private static void RequireInput(IntPtr window)
+    {
+        if (!Native.IsWindowEnabled(window))
+            throw new InvalidOperationException("A dialog blocks this window. Find it with desktop_windows and close it first.");
+    }
+
+    private static void RequireResponse(IntPtr window)
+    {
+        if (Native.SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 3, 3000, out _) == IntPtr.Zero)
+            throw new InvalidOperationException("The application is not responding. Wait for it, or call desktop_reset.");
+    }
+
+    /// <summary>Runs a UI Automation call that the app may never answer, so the server itself cannot hang.</summary>
+    private T RunLimited<T>(Func<T> call, TimeSpan timeout)
+    {
+        try
+        {
+            return RunOnDesktop(call).WaitAsync(timeout).GetAwaiter().GetResult();
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException("The application did not answer in time. Wait for it, or call desktop_reset.");
+        }
+    }
+
+    private Task<T> RunOnDesktop<T>(Func<T> call)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                var previous = Native.GetThreadDesktop(Native.GetCurrentThreadId());
+                if (!Native.SetThreadDesktop(desktop))
+                    throw Error();
+                T result;
+                try
+                {
+                    result = call();
+                }
+                finally
+                {
+                    Native.SetThreadDesktop(previous);
+                }
+                completion.SetResult(result);
+            }
+            catch (Exception error)
+            {
+                completion.SetException(error);
+            }
+        }) { IsBackground = true };
+        worker.SetApartmentState(ApartmentState.MTA);
+        worker.Start();
+        return completion.Task;
     }
 
     private IntPtr ResolveWindow(string id)
@@ -486,6 +779,8 @@ internal sealed partial class HiddenWorkspace : IDisposable
     private static Win32Exception Error() => new(Marshal.GetLastWin32Error());
 
     public sealed record WorkspaceWindow(string Id, string Title, string? OwnerId);
+
+    public sealed record ElementBounds(int X, int Y, int Width, int Height);
 
     private readonly struct WindowDpiScope(IntPtr window) : IDisposable
     {
@@ -571,6 +866,8 @@ internal sealed partial class HiddenWorkspace : IDisposable
         [DllImport("user32.dll")]
         public static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll")]
+        public static extern bool IsWindowEnabled(IntPtr window);
+        [DllImport("user32.dll")]
         public static extern IntPtr GetWindow(IntPtr window, uint command);
         [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode)]
         public static extern int GetWindowText(IntPtr window, StringBuilder title, int size);
@@ -593,7 +890,11 @@ internal sealed partial class HiddenWorkspace : IDisposable
         [DllImport("user32.dll")]
         public static extern bool ScreenToClient(IntPtr window, ref NativePoint point);
         [DllImport("user32.dll")]
-        public static extern IntPtr ChildWindowFromPointEx(IntPtr parent, NativePoint point, uint flags);
+        public static extern bool ClientToScreen(IntPtr window, ref NativePoint point);
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr window, uint flags);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        public static extern int GetWindowLong(IntPtr window, int index);
         [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
         public static extern bool PostMessage(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")]

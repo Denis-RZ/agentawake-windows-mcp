@@ -101,35 +101,9 @@ internal sealed partial class HiddenWorkspace
 
     private Task<WaitObservation[]> StartControlProbe((WaitCondition Condition, WorkspaceWindow Window)[] requests)
     {
-        var completion = new TaskCompletionSource<WaitObservation[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var workspaceJob = job;
-        var worker = new Thread(() =>
-        {
-            try
-            {
-                var previous = Native.GetThreadDesktop(Native.GetCurrentThreadId());
-                if (!Native.SetThreadDesktop(desktop))
-                    throw Error();
-
-                WaitObservation[] results;
-                try
-                {
-                    results = requests.Select(request => ReadControl(request.Condition, request.Window, workspaceJob)).ToArray();
-                }
-                finally
-                {
-                    Native.SetThreadDesktop(previous);
-                }
-                completion.SetResult(results);
-            }
-            catch (Exception error)
-            {
-                completion.SetException(error);
-            }
-        }) { IsBackground = true };
-        worker.SetApartmentState(ApartmentState.MTA);
-        worker.Start();
-        return completion.Task;
+        return RunOnDesktop(() =>
+            requests.Select(request => ReadControl(request.Condition, request.Window, workspaceJob)).ToArray());
     }
 
     private static WaitObservation ReadControl(WaitCondition condition, WorkspaceWindow window, SafeFileHandle workspaceJob)

@@ -18,10 +18,10 @@ internal static class DesktopMcp
         new("desktop_windows", "List visible windows in this workspace, including untitled dialogs. ownerId links a dialog to its visible owner in the workspace.", """
             {"type":"object","properties":{},"additionalProperties":false}
             """),
-        new("desktop_inspect", "Read a page of accessible controls in one owned window. Pass nextOffset to continue until it is null. Use element IDs from the current page only. Start again without an offset after an action.", """
+        new("desktop_inspect", "Read a page of accessible controls in one owned window. bounds is relative to the screenshot, so its center works with desktop_click. A control with its own window field is in a menu or child window: inspect that window to click it by coordinates. Pass nextOffset to continue until it is null. Use element IDs from the current page only. Start again without an offset after an action.", """
             {"type":"object","properties":{"window":{"type":"string"},"offset":{"type":"integer","minimum":0}},"required":["window"],"additionalProperties":false}
             """),
-        new("desktop_act", "Act on a control from the latest desktop_inspect result. Select an item with canSelect, or expand/collapse a control with expandState. Inspect again to verify the outcome.", """
+        new("desktop_act", "Act on a control from the latest desktop_inspect result. Select an item with canSelect, or expand/collapse a control with expandState. completed: false means the app is still busy with the action, for example because it opened a dialog. Check the result before repeating it. Inspect again to verify the outcome.", """
             {"type":"object","properties":{"window":{"type":"string"},"element":{"type":"integer","minimum":0},"action":{"enum":["invoke","toggle","set_value","select","expand","collapse"]},"text":{"type":"string"}},"required":["window","element","action"],"additionalProperties":false}
             """),
         new("desktop_screenshot", "Capture one owned window as PNG. If the app returns a blank client area, use desktop_inspect to verify its state.", """
@@ -134,9 +134,7 @@ internal static class DesktopMcp
                                     workspace ??= new HiddenWorkspace(agent);
                                     WriteResult(output, id, Call(workspace, name, arguments));
                                 }
-                                catch (Exception error) when (error is ArgumentException or InvalidOperationException or KeyNotFoundException
-                                    or Win32Exception or COMException or IOException or UnauthorizedAccessException or NotSupportedException
-                                    or ElementNotAvailableException or ElementNotEnabledException or FormatException)
+                                catch (Exception error)
                                 {
                                     WriteResult(output, id, new { isError = true, content = new[] { Text(error.Message) } });
                                 }
@@ -183,9 +181,14 @@ internal static class DesktopMcp
                     arguments.TryGetProperty("offset", out var offset) ? offset.GetInt32() : 0));
             case "desktop_act":
                 string? text = arguments.TryGetProperty("text", out var value) ? value.GetString() : null;
-                workspace.Act(ReadString(arguments, "window"), arguments.GetProperty("element").GetInt32(),
+                bool completed = workspace.Act(ReadString(arguments, "window"), arguments.GetProperty("element").GetInt32(),
                     ReadString(arguments, "action"), text);
-                return Describe(new { sent = true });
+                return Describe(completed ? new { sent = true } : new
+                {
+                    sent = true,
+                    completed = false,
+                    hint = "The app is still handling this action. It may have opened a dialog: call desktop_windows. Check the result before you repeat the action."
+                });
             case "desktop_screenshot":
                 byte[] image = workspace.Screenshot(ReadString(arguments, "window"));
                 return new { content = new[] { new { type = "image", data = Convert.ToBase64String(image), mimeType = "image/png" } } };
