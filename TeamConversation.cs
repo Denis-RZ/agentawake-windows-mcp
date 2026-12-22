@@ -1,17 +1,18 @@
+using static TeamText;
 internal sealed partial class TeamWindow
 {
     readonly TabControl tabs=new();
-    readonly TabPage conversation=new("Переписка"), questions=new("Вопросы"), events=new("Журнал событий");
-    readonly RichTextBox messages=Viewer("Переписка"), question=Viewer("Вопрос агента");
-    readonly ComboBox options=new(){Dock=DockStyle.Fill,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Варианты"};
-    readonly TextBox reply=new(){Dock=DockStyle.Fill,MaxLength=2000,AccessibleName="Ваш ответ",PlaceholderText="Введите свой ответ"};
-    readonly Button send=new(){Text="Ответить",Dock=DockStyle.Fill,BackColor=Teal,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
-    readonly Button consult=new(){Text="Спросить напарника",Dock=DockStyle.Fill,FlatStyle=FlatStyle.Flat};
+    readonly TabPage conversation=new(T("Conversation")), questions=new(T("Questions")), events=new(T("Event log"));
+    readonly RichTextBox messages=Viewer(T("Conversation")), question=Viewer(T("Question from the agent"));
+    readonly ComboBox options=new(){Dock=DockStyle.Fill,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName=T("Options")};
+    readonly TextBox reply=new(){Dock=DockStyle.Fill,MaxLength=2000,AccessibleName=T("Your answer"),PlaceholderText=T("Type your answer")};
+    readonly Button send=new(){Text=T("Send"),Dock=DockStyle.Fill,BackColor=Teal,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
+    readonly Button consult=new(){Text=T("Ask the partner"),Dock=DockStyle.Fill,FlatStyle=FlatStyle.Flat};
     Action<string,string>? notify;
     string? shownQuestion,previousState;
     bool inTray,recovered;
-    internal bool WaitingForAnswer=>task?.State=="Нужен ответ";
-    internal bool NeedsAttention=>task?.State is "Нужен ответ" or "Пауза" or "Нужен разбор" or "Предел запусков";
+    internal bool WaitingForAnswer=>task?.State=="Needs an answer";
+    internal bool NeedsAttention=>task?.State is "Needs an answer" or "Paused" or "Needs a decision" or "Run cap reached";
 
     static RichTextBox Viewer(string title)=>new(){ReadOnly=true,BackColor=Color.White,Dock=DockStyle.Fill,
         BorderStyle=BorderStyle.None,DetectUrls=false,AccessibleName=title,ScrollBars=RichTextBoxScrollBars.Vertical};
@@ -24,7 +25,7 @@ internal sealed partial class TeamWindow
         timer.Start();
         _=Listen(channel);
         // The constructor has already recorded this state, so RefreshView will not report it.
-        if(WaitingForAnswer||recovered||task?.State=="Ждём лимит")callback(task!.State,task.Agent);
+        if(WaitingForAnswer||recovered||task?.State=="Waiting for limit")callback(task!.State,task.Agent);
         if(recovered)_=WakeChat(task!);
     }
     internal void Shutdown()
@@ -80,8 +81,8 @@ internal sealed partial class TeamWindow
     void RefreshConversation()
     {
         var t=task;
-        string body=t==null?"Здесь появятся отчёты исполнителя и проверяющего.":string.Join("\n\n",
-            new[]{"Задача\n"+t.Request.Goal}.Concat(t.Notes));
+        string body=t==null?T("Reports from the worker and the reviewer will appear here."):string.Join("\n\n",
+            new[]{T("Task")+"\n"+t.Request.Goal}.Concat(t.Notes));
         if(messages.Text!=body)
         {
             messages.Text=body;
@@ -89,16 +90,16 @@ internal sealed partial class TeamWindow
             messages.ScrollToCaret();
         }
         bool pending=WaitingForAnswer;
-        questions.Text=pending?"Вопросы (1)":"Вопросы";
+        questions.Text=pending?T("Questions (1)"):T("Questions");
         string? key=pending?t!.Id+"-"+t.Attempt:null;
         if(key!=shownQuestion || question.TextLength==0)
         {
             shownQuestion=key;
             reply.Clear();options.Items.Clear();
-            question.Text=pending?$"{t!.Agent} · {t.Role}\n{t.Question}":"Нет вопросов, ожидающих ответа.";
+            question.Text=pending?$"{t!.Agent} · {T(t.Role)}\n{t.Question}":T("No questions are waiting for an answer.");
             if(pending)
             {
-                options.Items.Add("Выберите вариант или напишите свой ответ");
+                options.Items.Add(T("Choose an option or type your own answer"));
                 foreach(var line in t!.Question!.ReplaceLineEndings("\n").Split('\n').Select(s=>s.Trim()).Where(s=>s.StartsWith("- ")).Take(5))
                     options.Items.Add(line[2..]);
                 options.SelectedIndex=0;
@@ -108,7 +109,7 @@ internal sealed partial class TeamWindow
         reply.Enabled=pending&&!Busy;
         send.Enabled=reply.Enabled&&!string.IsNullOrWhiteSpace(reply.Text);
         options.Enabled=reply.Enabled&&options.Items.Count>1;
-        consult.Text=pending?"Спросить "+t!.Other:"Спросить напарника";
+        consult.Text=pending?T("Ask {0}",t!.Other):T("Ask the partner");
         consult.Enabled=reply.Enabled&&!t!.Limits.ContainsKey(t.Other);
         if(previousState!=t?.State)
         {

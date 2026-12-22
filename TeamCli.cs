@@ -1,3 +1,4 @@
+using static TeamText;
 using System.IO;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -20,7 +21,7 @@ internal static class TeamCli
             dirs.AddRange(Directory.GetDirectories(ext,"openai.chatgpt-*-win32-x64")
                 .OrderByDescending(Directory.GetLastWriteTimeUtc).Select(d=>Path.Combine(d,"bin","windows-x86_64")));
         return dirs.Select(d=>Path.Combine(d,tool+".exe")).FirstOrDefault(File.Exists)
-            ?? throw new FileNotFoundException($"Не найден {tool}.exe");
+            ?? throw new FileNotFoundException(T("{0} was not found",tool+".exe"));
     }
 
     // Worker is started inside a job before it receives its request. Nothing in the project
@@ -156,18 +157,18 @@ internal static class TeamCli
             if(limited || ((failed||code!=0||message=="") && IsLimit(error+" "+stderr+" "+message)))
             {
                 reset??=ResetTime(error+" "+message,DateTimeOffset.Now);
-                return new("limit",reset is null?"Время сброса неизвестно. Повтор каждые 30 минут.":"Повтор после "+reset.Value.ToLocalTime().ToString("g"),reset);
+                return new("limit",reset is null?T("The reset time is unknown. Retrying every 30 minutes."):T("Retry after {0}",reset.Value.ToLocalTime().ToString("g")),reset);
             }
             if(failed || code!=0)
-                return new("error",$"CLI завершился с кодом {code}. "+Clean(error==""?stderr:error,360));
+                return new("error",T("The CLI exited with code {0}.",code)+" "+Clean(error==""?stderr:error,360));
             string[] lines=message.Trim().ReplaceLineEndings("\n").Split('\n',2);
             if(lines.Length==2 && lines[0].Trim() is "READY" or "PASS" or "FIX" or "BLOCKED" or "ASK" or "ADVICE" && !string.IsNullOrWhiteSpace(lines[1]))
                 return new(lines[0].Trim(),Clean(lines[1],2000));
             if(message.TrimEnd().EndsWith('?'))return new("ASK",Clean(message,2000));
-            return new("error","Нет однозначного отчёта. "+Clean(message,500));
+            return new("error",T("The report has no clear verdict.")+" "+Clean(message,500));
         }
         static string Clean(string value,int count) => Regex.Replace(value[..Math.Min(value.Length,count)],
-            @"(?i)(bearer\s+|sk-|(?:token|password|api_key)\s*[:=]\s*)[^\s,]+","[скрыто]");
+            @"(?i)(bearer\s+|sk-|(?:token|password|api_key)\s*[:=]\s*)[^\s,]+","["+T("hidden")+"]");
     }
 
     internal static async Task<TeamResult> Run(TeamTask t, Action<int> progress,CancellationToken cancel)
@@ -258,7 +259,7 @@ internal sealed class TeamJob : IDisposable
             if(info.Active==0) return;
             Thread.Sleep(25);
         }
-        throw new IOException("Не подтверждена остановка дерева процессов. Передача отменена.");
+        throw new IOException(T("Could not confirm that all processes stopped. The handover was cancelled."));
     }
     public void Dispose()=>handle.Dispose();
 }

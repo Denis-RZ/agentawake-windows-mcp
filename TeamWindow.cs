@@ -1,3 +1,4 @@
+using static TeamText;
 using System.IO;
 using System.Diagnostics;
 using System.Text.Json;
@@ -89,13 +90,13 @@ internal sealed partial class TeamWindow : Form
 {
     readonly TeamStore store;
     TeamTask? task;
-    readonly TextBox project=new(){PlaceholderText="Папка проекта Git",AccessibleName="Папка проекта"};
+    readonly TextBox project=new(){PlaceholderText=T("Git project folder"),AccessibleName=T("Project folder")};
     readonly TextBox goal=new(){Multiline=true,MaxLength=12000,ScrollBars=ScrollBars.Vertical,
-        PlaceholderText="Что нужно сделать и как проверить результат?",AccessibleName="Задача"};
-    readonly ComboBox first=new(){DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Первый исполнитель"};
+        PlaceholderText=T("What should be done, and how can the result be checked?"),AccessibleName=T("Task")};
+    readonly ComboBox first=new(){DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName=T("Who starts")};
     readonly Label status=new(), stage=new(), agents=new(), hint=new();
     readonly RichTextBox log=new(){ReadOnly=true,BorderStyle=BorderStyle.None,BackColor=Color.White,
-        DetectUrls=false,AccessibleName="Журнал событий",ScrollBars=RichTextBoxScrollBars.Vertical};
+        DetectUrls=false,AccessibleName=T("Event log"),ScrollBars=RichTextBoxScrollBars.Vertical};
     readonly Button browse=new(),start=new(),pause=new(),stop=new(),history=new(),create=new();
     readonly System.Windows.Forms.Timer timer=new(){Interval=1500};
     readonly CancellationTokenSource closing=new();
@@ -111,7 +112,7 @@ internal sealed partial class TeamWindow : Form
     {
         store=db;
         task=store.Load();
-        Text="AgentAwake · Совместная работа";
+        Text="AgentAwake · "+T("Teamwork");
         Font=new Font("Segoe UI",10);
         BackColor=Color.FromArgb(243,246,250);
         ForeColor=Ink;
@@ -141,7 +142,7 @@ internal sealed partial class TeamWindow : Form
             b.Click+=(_,_)=>Guard(action);
             Place(b,x,y,w,35,false,right);
         }
-        header.Controls.Add(new Label{Text="Совместная работа",ForeColor=Color.White,
+        header.Controls.Add(new Label{Text=T("Teamwork"),ForeColor=Color.White,
             Font=new Font("Segoe UI",17,FontStyle.Bold),Bounds=new Rectangle(22,9,390,40)});
         header.Controls.Add(new Label{Text="AgentAwake    /    Codex + Claude Code",ForeColor=Color.FromArgb(180,206,227),
             Bounds=new Rectangle(25,50,385,25)});
@@ -149,36 +150,38 @@ internal sealed partial class TeamWindow : Form
         status.SetBounds(428,19,398,44);status.Anchor=AnchorStyles.Top|AnchorStyles.Right;
         status.ForeColor=Color.FromArgb(128,238,213);status.Font=new Font("Segoe UI",13,FontStyle.Bold);
         status.TextAlign=ContentAlignment.MiddleRight;
-        Caption("Проект",24,100,142);
+        Caption(T("Project"),24,100,142);
         Place(project,24,126,686,30,true);
-        ButtonAt(browse,"Выбрать…",721,121,107,()=>{
+        ButtonAt(browse,T("Browse…"),721,121,107,()=>{
             using var d=new FolderBrowserDialog{InitialDirectory=project.Text};
             if(d.ShowDialog(this)==DialogResult.OK)project.Text=d.SelectedPath;
         },true);
-        Caption("Общая задача",24,167,200);
+        Caption(T("Shared task"),24,167,200);
         first.Items.AddRange(["Claude","Codex"]);first.SelectedIndex=0;
         Place(first,691,160,137,30,false,true);
-        Place(new Label{Text="Начинает",TextAlign=ContentAlignment.MiddleRight},575,161,108,25,false,true);
+        Place(new Label{Text=T("Starts with"),TextAlign=ContentAlignment.MiddleRight},575,161,108,25,false,true);
         Place(goal,24,196,804,94,true);
         Place(stage,24,303,804,24,true);
         stage.Font=new Font(Font,FontStyle.Bold);
         Place(agents,24,330,804,25,true);
-        ButtonAt(start,"Запустить",24,363,164,StartClick);
-        ButtonAt(pause,"Пауза",198,363,98,()=>{
+        ButtonAt(start,T("Start"),24,363,164,StartClick);
+        ButtonAt(pause,T("Pause"),198,363,98,()=>{
             if(active!=null)active.Cancel();
-            else if(task is {State:"Ждём лимит"})
+            else if(task is {State:"Waiting for limit"})
             {
-                task.State="Пауза";
-                store.Save(task,"Автоматический повтор отключён до продолжения.");
+                task.State="Paused";
+                store.Save(task,T("Automatic retry is off until you continue."));
                 RefreshView();
             }
         });
-        ButtonAt(stop,"Остановить",306,363,120,StopClick);
-        ButtonAt(create,"Новая задача",678,363,150,()=>{task=null;goal.Clear();editing=true;RefreshView();},true);
-        Place(hint,24,409,804,44,true);
+        ButtonAt(stop,T("Stop"),306,363,120,StopClick);
+        ButtonAt(create,T("New task"),678,363,150,()=>{task=null;goal.Clear();editing=true;RefreshView();},true);
+        Place(hint,24,403,804,54,true);
         hint.ForeColor=Color.FromArgb(75,91,116);
         BuildConversation();
-        ButtonAt(history,"Открыть папку",514,363,150,()=>{
+        // Windows draws disabled text dark, which is unreadable on the green buttons.
+        foreach(var b in new[]{start,send})b.EnabledChanged+=(_,_)=>b.BackColor=b.Enabled?Teal:Color.FromArgb(222,231,240);
+        ButtonAt(history,T("Open folder"),514,363,150,()=>{
             string folder=task==null?store.Root:store.Folder(task);
             Directory.CreateDirectory(folder);
             Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});
@@ -189,18 +192,18 @@ internal sealed partial class TeamWindow : Form
         if(task!=null)
         {
             LoadFields(task);
-            if(task.State is "В работе" or "Передача")
+            if(task.State is "Running" or "Handing over")
             {
-                task.State="Пауза";
+                task.State="Paused";
                 recovered=true;
-                task.Notes.Add("Прерванный запуск. Проверь фактические изменения перед продолжением.");
-                store.Save(task,"Восстановлено после прерывания. Ожидается продолжение.");
+                task.Notes.Add(T("The run was interrupted. Check the actual changes before continuing."));
+                store.Save(task,T("Restored after an interruption. Waiting for you to continue."));
             }
         }
         RefreshView();
         timer.Tick+=(_,_)=>{
             if(Busy) UpdateStatus();
-            else if(task is {State:"Ждём лимит"} t && t.Limits.Any(x=>x.Value<=DateTimeOffset.Now && (!t.ReadOnly||x.Key==t.Agent)))
+            else if(task is {State:"Waiting for limit"} t && t.Limits.Any(x=>x.Value<=DateTimeOffset.Now && (!t.ReadOnly||x.Key==t.Agent)))
                 _=Execute();
         };
         FormClosing+=(_,e)=>{
@@ -244,31 +247,31 @@ internal sealed partial class TeamWindow : Form
         if(input.Answer!=null)
             return task!=null && task.Id==input.TaskId && task.Attempt==input.Attempt && Reply(input.Answer,false);
         if(input.Request==null){if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();return true;}
-        if(!Busy && task is {State:"Черновик"} && task.Request==input.Request && input.Start
+        if(!Busy && task is {State:"Draft"} && task.Request==input.Request && input.Start
             && project.Text==task.Request.Project && first.Text==task.Agent && goal.Text==task.Request.Goal)
         {StartClick();return true;}
         if(Busy || task is {Finished:false} || editing && goal.TextLength>0)
         {
-            warning="Новая задача отклонена. Завершите или остановите текущую.";
+            warning=T("The new task was refused. Finish or stop the current one.");
             RefreshView();
             return false;
         }
         warning="";
         task=TeamTask.Create(input.Request);
         store.Save(task,input.Request.From is string sender
-            ? $"{sender} передал задачу. Работает {task.Agent}. После отчёта проверит {sender}."
-            : "Получена общая задача. Начинает "+task.Agent);
+            ? T("{0} handed over a task. {1} is working. Then {0} will review it.",sender,task.Agent)
+            : T("Shared task received. {0} starts.",task.Agent));
         LoadFields(task);
         if(input.Start)editing=false;
         RefreshView();
-        if(input.Request.From!=null)notify?.Invoke("Передано",task.Agent);
+        if(input.Request.From!=null)notify?.Invoke("Started",task.Agent);
         if(input.Start)_=Execute();
         return true;
     }
     void LoadFields(TeamTask t)
     {
         project.Text=t.Request.Project;goal.Text=t.Request.Goal;first.SelectedItem=t.Request.First;
-        editing=t.State=="Черновик";
+        editing=t.State=="Draft";
     }
     void Guard(Action action)
     {
@@ -277,33 +280,33 @@ internal sealed partial class TeamWindow : Form
     }
     void StartClick()
     {
-        if(Busy || task?.State=="Нужен ответ")return;
+        if(Busy || task?.State=="Needs an answer")return;
         if(editing)
         {
             var request=new TeamRequest(project.Text.Trim(),goal.Text.Trim(),first.Text);
             var next=task?.Request==request ? task : TeamTask.Create(request);
-            store.Save(next,"Задача начата. Первый исполнитель — "+next.Agent);
+            store.Save(next,T("Task started. {0} goes first.",next.Agent));
             task=next;editing=false;
         }
         if(task==null||task.Finished)return;
-        if(task.State=="Ждём лимит")task.Limits.Remove(task.Agent);
+        if(task.State=="Waiting for limit")task.Limits.Remove(task.Agent);
         _=Execute();
     }
     void StopClick()
     {
         if(task==null)return;
         if(Busy){stopping=true;active!.Cancel();}
-        else {task.State="Остановлено";task.Question=null;editing=false;store.Save(task,"Остановлено пользователем.");RefreshView();}
+        else {task.State="Stopped";task.Question=null;editing=false;store.Save(task,T("Stopped by the user."));RefreshView();}
     }
     void UpdateStatus()
     {
-        status.Text=task==null?"Новая задача":Busy && active!.IsCancellationRequested?"Останавливаем…":task.State;
-        stage.Text=task==null?"Сначала исполнитель, затем независимая проверка":
-            $"{task.Role}   ·   {task.Agent}      /      Запусков {task.Attempt} из 12      /      Исправлений {Math.Min(2,task.Revisions)} из 2"+
-            (Busy?$"      /      {DateTime.Now-began:mm\\:ss}   ·   действий {steps}":"");
+        status.Text=task==null?T("New task"):Busy && active!.IsCancellationRequested?T("Stopping…"):T(task.State);
+        stage.Text=task==null?T("One agent works, then the other reviews independently"):
+            $"{T(task.Role)}   ·   {task.Agent}      /      {T("Runs {0} of 12",task.Attempt)}      /      {T("Corrections {0} of 2",Math.Min(2,task.Revisions))}"+
+            (Busy?$"      /      {DateTime.Now-began:mm\\:ss}   ·   {T("actions {0}",steps)}":"");
         string Show(string a)=>task!=null && task.Limits.TryGetValue(a,out var until)
-            ? "лимит · "+(until?.ToLocalTime().ToString("g")??"срок неизвестен")
-            : Busy && task?.Agent==a?"работает":"ожидает";
+            ? T("limit · {0}",until?.ToLocalTime().ToString("g")??T("time unknown"))
+            : Busy && task?.Agent==a?T("working"):T("waiting");
         agents.Text=$"Claude   {Show("Claude")}                 Codex   {Show("Codex")}";
     }
     void RefreshView()
@@ -311,16 +314,16 @@ internal sealed partial class TeamWindow : Form
         UpdateStatus();
         project.ReadOnly=goal.ReadOnly=!editing;
         first.Enabled=browse.Enabled=editing;
-        start.Enabled=!Busy && task?.Finished!=true && task?.State is not ("Предел запусков" or "Нужен разбор" or "Нужен ответ");
-        start.Text=editing?"Запустить":task?.State=="Ждём лимит"?"Повторить сейчас":"Продолжить";
-        pause.Enabled=Busy||task?.State=="Ждём лимит";stop.Enabled=task is {Finished:false};create.Enabled=task?.Finished==true;
+        start.Enabled=!Busy && task?.Finished!=true && task?.State is not ("Run cap reached" or "Needs a decision" or "Needs an answer");
+        start.Text=editing?T("Start"):task?.State=="Waiting for limit"?T("Retry now"):T("Continue");
+        pause.Enabled=Busy||task?.State=="Waiting for limit";stop.Enabled=task is {Finished:false};create.Enabled=task?.Finished==true;
         hint.Text=warning!=""?warning:task?.State switch {
-            "Нужен ответ"=>"Выберите вариант, введите свой ответ или попросите совета у напарника. Ответ не меняет права программ.",
-            "Ждём лимит"=>"Если срок известен, повтор будет автоматическим при открытом окне. Иначе попытка каждые 30 минут. «Повторить сейчас» запускает её сразу.",
-            "Принято"=>"Второй агент принял результат. Отчёт и снимки сохранены в папке задачи.",
-            "Нужен разбор" or "Предел запусков"=>"Достигнут предел повторов. Изучите журнал перед созданием новой задачи.",
-            "Пауза"=>"Работа приостановлена. При продолжении агент получит отчёт и перечень изменённых файлов.",
-            _=>"Запуск расходует лимиты учётных записей CLI. Правки идут в выбранном проекте. Снимки файлов Git и журнал сохраняются локально."};
+            "Needs an answer"=>T("Choose an option, type your own answer, or ask the partner for advice. An answer does not change what the programs are allowed to do."),
+            "Waiting for limit"=>T("If the reset time is known, the work continues by itself. Otherwise it retries every 30 minutes. Retry now tries at once."),
+            "Accepted"=>T("The second agent accepted the result. The reports and snapshots are in the task folder."),
+            "Needs a decision" or "Run cap reached"=>T("The limit of attempts is reached. Read the log before you create a new task."),
+            "Paused"=>T("The work is paused. When you continue, the agent gets the report and the list of changed files."),
+            _=>T("A run uses the limits of your CLI accounts and edits files in the chosen project. File snapshots and the log stay on this computer.")};
         RefreshConversation();
         if(task==null){log.Clear();return;}
         string path=Path.Combine(store.Folder(task),"events.log");
@@ -337,11 +340,11 @@ internal sealed partial class TeamWindow : Form
         bool sent=false;
         try
         {
-            sent=await TeamCli.QueueForCodex(thread,"Автоматическое сообщение AgentAwake, не от пользователя и не разрешение на новые действия. "+
-                "Кратко сообщи пользователю итог переданной задачи и заверши ход. Если нужен ответ, задай вопрос пользователю. Ничего не запускай и не меняй.\n\n"+t.Summary());
+            sent=await TeamCli.QueueForCodex(thread,"Automatic message from AgentAwake. It is not from the user and does not approve any new action. "+
+                "Tell the user the result of the handed-over task in a few sentences, in the language of this chat, and end your turn. If an answer is needed, ask the user. Do not run or change anything.\n\n"+t.Summary());
         }
         catch(Exception e) when(e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException){}
-        store.Note(t,sent?"Итог отправлен в чат Codex.":"Не удалось отправить итог в чат Codex. Он доступен в этом окне.");
+        store.Note(t,sent?T("The result was sent to the Codex chat."):T("Could not send the result to the Codex chat. It is available in this window."));
         if(!IsDisposed)RefreshView();
     }
 
@@ -354,10 +357,10 @@ internal sealed partial class TeamWindow : Form
         {
             do
             {
-                if(!t.Ready(DateTimeOffset.Now)){store.Save(t,t.State);break;}
+                if(!t.Ready(DateTimeOffset.Now)){store.Save(t,T(t.State));break;}
                 began=DateTime.Now;steps=0;
-                t.State="В работе";t.Attempt++;
-                store.Save(t,$"№{t.Attempt}  {t.Agent} · {t.Role}");
+                t.State="Running";t.Attempt++;
+                store.Save(t,$"№{t.Attempt}  {t.Agent} · {T(t.Role)}");
                 RefreshView();
                 var initial=await Task.Run(()=>store.Snapshot(t,active.Token));
                 active.Token.ThrowIfCancellationRequested();
@@ -371,7 +374,7 @@ internal sealed partial class TeamWindow : Form
                     {
                         var next=tick.WaitForNextTickAsync().AsTask();
                         if(await Task.WhenAny(work,next)==work)break;
-                        store.Save(t,$"{t.Agent} · завершено действий {steps}");
+                        store.Save(t,T("{0} · actions finished: {1}",t.Agent,steps));
                         RefreshView();
                     }
                 }
@@ -386,15 +389,15 @@ internal sealed partial class TeamWindow : Form
                 var final=await Task.Run(()=>store.Snapshot(t,CancellationToken.None));
                 active.Token.ThrowIfCancellationRequested();
                 if(t.ReadOnly && initial!=final)
-                    result=new("error","Файлы изменились во время проверки. Нужна повторная проверка.");
+                    result=new("error",T("Files changed during the review. Review them again."));
                 t.Finish(result);
-                store.Save(t,t.Notes[^1]+" · "+t.State);
+                store.Save(t,t.Notes[^1]+" · "+T(t.State));
                 RefreshView();
-            } while(t.State=="Передача");
+            } while(t.State=="Handing over");
         }
         catch(Exception e)
         {
-            string reason=e is OperationCanceledException ? stopping?"Стоп":active.IsCancellationRequested?"Пауза":"Превышено 45 минут":e.Message;
+            string reason=e is OperationCanceledException ? stopping?T("Stopped"):active.IsCancellationRequested?T("Paused"):T("The run took longer than 45 minutes"):e.Message;
             t.Finish(new(stopping?"stop":"error",reason));
             warning=reason;
             try

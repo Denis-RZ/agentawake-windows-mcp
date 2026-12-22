@@ -1,62 +1,53 @@
-# Совместная работа в AgentAwake 1.9
+# Teamwork in AgentAwake
 
-Дважды нажмите значок **AgentAwake** в трее или выберите «Совместная работа». Укажите корень локального проекта Git, одно проверяемое задание и первого исполнителя. Нажмите «Запустить». Крестик скрывает окно, выполнение продолжается. Кнопка «Пауза» прерывает текущую команду. При неожиданном выходе состояние восстанавливается с диска на паузе.
+[Русский](TEAM.ru.md)
 
-Во вкладке «Переписка» находятся отчёты и ответы, во вкладке «Журнал событий» — ход работы и список изменённых файлов. Если агент вернул ASK или BLOCKED, AgentAwake запрашивает уведомление Windows, помечает пункт меню в трее и открывает «Вопросы» при показе окна. Выберите вариант или введите свой ответ и нажмите «Ответить». Продолжение запускается с переданным контекстом. Ответ не выдаёт разрешения CLI. Кнопка «Спросить напарника» поручает другому агенту дать технический совет без правок. Если он не может ответить, вопрос вернётся к вам. Уведомления Windows могут быть отключены системой.
+One agent, Codex or Claude Code, does a task. The other reviews it. AgentAwake runs on your computer, starts them one after the other, and passes the reports between them. Waiting uses no tokens.
 
-Используйте доверенный проект. Программа запускает локальные CLI под вашей учётной записью Windows, расходует их лимиты и меняет рабочие файлы. Не запускайте параллельно другие правки в этом каталоге. Независимые чаты и редакторы не блокируются. Скрытый рабочий стол служит для тестов интерфейса, изоляции файлов он не даёт.
+The window follows the Windows display language: English, Russian, Simplified Chinese, or Traditional Chinese, with English for all other languages. The agents write their reports and questions in the language of the task, so you can describe a task in any language.
 
-## Как передать задачу из чата
+**Use it only with projects you trust.** The agents run under your Windows account, use the limits of your subscriptions, and change files without asking. Claude Code can run any `python`, `node`, or `dotnet` command outside a sandbox. Do not put secrets in a task.
 
-Для работы по очереди используйте `--team-delegate` и имя **отправителя**. Передавайте задачу только по поручению пользователя. Если вы Codex, исполнителем будет Claude и наоборот. Запишите цель, ограничения и критерии проверки в короткий файл UTF-8 вне проекта. Пример из каталога AgentAwake для Codex в PowerShell.
+## Use the window
 
-~~~powershell
-$exe = "$PWD\app\AgentAwake.exe"
-$brief = "$PWD\artifacts\brief.txt"
-& $exe --team-delegate "$HOME\MyProject" Codex $brief | Out-String
-~~~
+1. Double-click the AgentAwake tray icon, or choose **Teamwork**.
+2. Choose the root folder of a local Git project, describe one task and how to check it, and choose who starts.
+3. Select **Start**. You can close the window: the work continues.
 
-Дождитесь только подтверждения приёма. Если получены `accepted=true`, `action=end_turn` и `poll=false`, назовите пользователю исполнителя и завершите свой ход. Не опрашивайте программу, не ждите ответа внутри хода и не запускайте параллельную проверку. Код 3 означает, что задание не принято. Если подтверждения нет, проверьте состояние перед повторной отправкой.
+**Conversation** shows the reports, **Event log** shows the progress. If an agent needs a decision, you get a Windows notification and the question appears on **Questions**. Choose an option, type an answer, or ask the partner for advice. Do not edit the project while the agents work.
 
-Работу координирует локальный процесс в трее. После READY и завершения процесса исполнителя AgentAwake сохраняет `report-N.json` в каталоге задания, передаёт задание, краткий отчёт и список изменённых файлов новому процессу проверяющего. При FIX исполнитель получает конкретные замечания. При исчерпании лимита проверяющего его отчёт для проверки сохраняется. Итог возвращается в исходный чат.
+## Hand over a task from a chat
 
-- **Чат Codex.** AgentAwake берёт номер чата из переменной CODEX_THREAD_ID и по окончании кладёт в него короткое сообщение через `codex queue`. Чат делает один ход. Он должен быть открыт. Паузу и остановку, сделанные вами, программа в чат не отправляет.
-- **Чат Claude Code.** Агент запускает в фоне `AgentAwake.exe --team-wait ID` и заканчивает ход. Команда читает локальный файл, токенов не тратит и завершается, когда задача принята, остановлена или ждёт вас. Claude Code сам продолжает чат после её завершения. Лимит она пережидает. После вопроса её запускают снова в виде `--team-wait ID НОМЕР_ПОПЫТКИ`, он указан в выводе. Код 1 означает, что задача не найдена.
-
-Текст отчётов в сообщении стоит между двумя случайными метками и назван данными, а не указаниями. Это снижает риск, что чат выполнит чужую фразу из отчёта, но не исключает его.
-
-Полные отчёты остаются в окне. Откройте «Переписку» в AgentAwake для результата или «Вопросы» для уточнений. Если нужно остановить выполнение, используйте «Пауза» или «Остановить» в AgentAwake.
-
-## Совместимость с прежними командами
-
-По просьбе пользователя агент может создать текстовый файл UTF-8 с заданием вне рабочей папки проекта и вызвать программу. Пример для PowerShell из папки AgentAwake.
+Write the task to a UTF-8 text file outside the project. Then run this command with the name of the **sender**. If Codex sends the task, Claude does it and a new Codex process reviews it.
 
 ~~~powershell
-$exe = "$PWD\app\AgentAwake.exe"
-$project = "$HOME\MyProject"
-$goal = "$PWD\artifacts\team-goal.txt"
-& $exe --team-create $project Claude $goal
+$exe = "$env:LOCALAPPDATA\Programs\AgentAwake\AgentAwake.exe"
+& $exe --team-delegate "$HOME\MyProject" Codex "$HOME\brief.txt" | Out-String
 ~~~
 
-Команда с параметром `--team-create` открывает черновик. Для немедленного запуска разрешённой задачи используется `--team-submit` с теми же аргументами. Первым может быть Claude или Codex. Если окно уже открыто, команда передаётся через локальный канал Windows текущего пользователя. Другую активную задачу заменить нельзя. В очереди одна общая задача. Поддерживается продолжение идентичного черновика через submit. Состояние проверяйте по полям Request, Id, State, Agent и Notes в файле ниже. Само открытие процесса не подтверждает принятие задания.
+The reply with `accepted: true` contains the task ID. Exit code 3 means the task was refused, usually because another task is not finished. The chat should then end its turn. The result comes back by itself:
 
-~~~powershell
-Get-Content "$env:LOCALAPPDATA\AgentAwake\Team\current.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-~~~
+- **Codex:** AgentAwake reads the chat ID from `CODEX_THREAD_ID` and sends one message with `codex queue`. Keep the chat open.
+- **Claude Code:** the chat runs `AgentAwake.exe --team-wait ID` as a background command, which ends when the task is finished or needs you. After a question, start it again with the attempt number that it printed: `--team-wait ID ATTEMPT`.
 
-Если пользователь сообщил ответ в чате, передайте его через `--team-answer ID НОМЕР_ПОПЫТКИ ФАЙЛ_UTF8`. Используйте Id и Attempt именно того вопроса, на который отвечаете. Просроченный ответ отклоняется. Код возврата 0 означает приём, 3 — отказ из-за состояния задачи.
+To pass an answer from a chat, use `--team-answer ID ATTEMPT ANSWER_FILE`.
 
-## Передача и восстановление
+Reports in these messages stand between two random marks and are labeled as data, not instructions. This lowers the risk that a chat acts on text quoted in a report, but does not remove it.
 
-- Новые процессы CLI получают описание, роль, последние четыре записи и перечень до 40 изменённых путей. Они не имеют доступа к истории исходного чата через этот механизм.
-- READY передаёт работу проверяющему. PASS завершает её. FIX возвращает на исправление до двух раз. ASK и BLOCKED требуют ответа, а ошибка запуска, непонятный отчёт или тайм-аут в 45 минут ставят задачу на паузу. Всего допускается 12 запусков на задачу.
-- При распознанном лимите исполнителя работу подхватывает второй агент. Проверяющего автор последнего этапа заменить не может. Если оба недоступны, программа ждёт. При известном времени сброса и работающем окне повтор автоматический. Время сброса Codex читается из его сообщения. Если время не передано, программа повторяет попытку каждые 30 минут. Запуски, отклонённые из-за лимита, в 12 не входят. Кнопка «Повторить сейчас» запускает попытку сразу.
-- Claude может без запроса запускать `python`, `node` и `dotnet` и как исполнитель, и как проверяющий. Эти команды способны выполнить любой код под вашей учётной записью, поэтому выбирайте только доверенные проекты. Остальное определяют ваши личные настройки Claude Code. Настройки и хуки из самого проекта не загружаются.
-- Проверяющий Codex может писать в каталог проекта, чтобы собирать его и запускать тесты. Если за время проверки изменился исходный файл, вердикт отклоняется и задача встаёт на паузу. В PASS проверяющий перечисляет то, что не смог запустить.
-- Если AgentAwake перезапущен во время работы, задача встаёт на паузу и появляется уведомление.
-- Журнал событий, итоговые отчёты и снимки лежат в папке задачи под %LOCALAPPDATA%\AgentAwake\Team. Каждые 45 секунд активного запуска записывается число завершённых действий. Снимки создаются до и после запуска, включая обычную остановку. После аварии сначала снимается фактическое состояние при продолжении.
-- baseline.json и другие снимки сопоставляют пути и SHA-256. Содержимое хранится в files под соответствующим именем. Автоматического отката нет. Снимки охватывают отслеживаемые и новые неигнорируемые файлы Git, до 1 ГБ на снимок. Не включайте секреты в задание, отчёты или файлы проекта. Срок автоматического удаления не задан.
+## Rules and limits
 
-## Проверки
+- READY hands the work to the reviewer. PASS accepts it. FIX returns it for correction, at most two times.
+- A run may take 45 minutes, and a task may use 12 runs. Runs refused by a usage limit do not count.
+- When the worker reaches a usage limit, the other agent takes over. A reviewer is never replaced by the author. AgentAwake retries at the reset time, or every 30 minutes if the time is unknown.
+- The reviewer can write to the project folder to build and test. If a file tracked by the snapshot changed during the review, the verdict is rejected. Files excluded by `.gitignore` and the `.git` folder are not checked.
+- Claude Code settings and hooks from the project are not loaded. Your personal settings are.
+- If AgentAwake restarts during a run, the task is paused and you get a notification.
+- The agents are told not to commit or publish.
 
-С установленным .NET 10 SDK запустите `dotnet run --project tests/team/TeamChecks.csproj`. Нужны Git и доступные пути к codex.exe и claude.exe. Исполнители тестовые, запросов к моделям нет.
+Reports, the log, and file snapshots are in `%LOCALAPPDATA%\AgentAwake\Team`. Snapshots cover tracked and new files that Git does not ignore, up to 1 GB. There is no automatic rollback or cleanup.
+
+## Run the checks
+
+With the .NET 10 SDK, Git, Codex, and Claude Code installed, run `dotnet run --project tests/team/TeamChecks.csproj`. The checks use fake agents and do not call a model. Add `-- --shots FOLDER` to save pictures of the window in every language.
+
+To add a language, add a column to `TeamText.cs` and a case in `ColumnFor`.
