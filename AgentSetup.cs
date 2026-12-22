@@ -529,7 +529,9 @@ internal static class AgentSetup
         {
             if (pid == current.Id || !entry.Executable.StartsWith("AgentAwake", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (!includeServers && (ProcessTable.CommandLine(pid) ?? "").Contains("--desktop-mcp", StringComparison.Ordinal))
+            // Chats waiting for a handed-over task keep waiting through an upgrade as well.
+            string command = includeServers ? "" : ProcessTable.CommandLine(pid) ?? "";
+            if (command.Contains("--desktop-mcp", StringComparison.Ordinal) || command.Contains("--team-wait", StringComparison.Ordinal))
                 continue;
             Process process;
             try

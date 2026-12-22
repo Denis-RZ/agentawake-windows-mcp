@@ -21,6 +21,12 @@ AgentAwake and its installer follow the Windows display language. English, Russi
 
 Upgrading keeps open agent sessions working: setup restarts the tray, and the desktop MCP servers that are already running keep serving their sessions from the previous version until those sessions end. New sessions use the new version. Keep **Claude Code** selected in setup to add the subagent hooks.
 
+## Hand a task from Codex to Claude Code and back
+
+Since version 1.9, one agent can do a task while the other reviews it. AgentAwake starts them one after the other, returns the reviewer's corrections up to two times, and sends the result to the chat that handed the task over. Double-click the tray icon to start a task or read the reports. This part of the program and [its guide](docs/TEAM.md) are in Russian for now.
+
+Use it only with projects you trust. The agents work without asking for permission: Claude Code can run any `python`, `node`, or `dotnet` command under your Windows account, outside a sandbox. Each task uses the limits of both subscriptions.
+
 ## Run desktop UI tests in the background
 
 | MCP setting | Value |

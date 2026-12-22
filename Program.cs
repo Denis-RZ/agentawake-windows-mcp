@@ -15,6 +15,8 @@ internal static class Program
     {
         if (args is ["--desktop-mcp", "claude" or "codex"])
             return DesktopMcp.Run(args[1]);
+        if (args.Length > 0 && args[0].StartsWith("--team", StringComparison.Ordinal))
+            return TeamEntry.Run(args);
         if (args.Length > 0)
             return AgentSetup.Run(args);
 
@@ -22,7 +24,7 @@ internal static class Program
         var pipeName = $"AgentAwake-{sessionId}";
         using var mutex = new Mutex(true, $@"Local\{pipeName}", out bool firstInstance);
         if (!firstInstance)
-            return 0;
+            return TeamEntry.Run(["--team"]);
 
         ApplicationConfiguration.Initialize();
         using var app = new AwakeTray(pipeName, TrayLanguage.ForWindowsDisplayLanguage());
@@ -80,8 +82,10 @@ internal sealed partial class AwakeTray : ApplicationContext
         idleDot = idleIcon.ToBitmap();
         _ = dispatch.Handle;
         menu.Items.AddRange([status, CreateCodexReviewItem(), agents, hookStatus, installation, desktops, new ToolStripSeparator(), autoStart, display, allowSleep,
-            CreateLowBatteryItem(), new ToolStripMenuItem(text.Exit, null, (_, _) => ExitThread())]);
+            CreateLowBatteryItem(), teamMenu,
+            new ToolStripMenuItem(text.Exit, null, (_, _) => ExitThread())]);
         tray = new NotifyIcon { ContextMenuStrip = menu, Icon = idleIcon, Visible = true };
+        dispatch.BeginInvoke(StartTeam);
         tray.BalloonTipShown += (_, _) => Log("Windows displayed a task-start notification");
         menu.Opening += (_, _) =>
         {
@@ -695,6 +699,7 @@ internal sealed partial class AwakeTray : ApplicationContext
         if (disposing)
         {
             shutdown.Cancel();
+            team?.Shutdown();
             timer.Dispose();
             monitor.Dispose();
             request?.Dispose();
