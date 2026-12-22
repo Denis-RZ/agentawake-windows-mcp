@@ -89,18 +89,35 @@ internal static class TeamChecks
             foreach(string state in new[]{"Draft","Needs an answer","Waiting for limit","Accepted"})
             {
                 var db=new TeamStore(Path.Combine(root,names[n]+state));
-                var t=TeamTask.Create(new(Source(),"Fix the total and run the tests","Claude"));
-                t.Attempt=2;t.Finish(new("READY","Changed calc.py"));
-                if(state=="Needs an answer")t.Finish(new("ASK","Which color?\n- Blue\n- Green"));
+                // Invented project and reports: these pictures are published.
+                var t=new TeamTask{Request=new(@"C:\Projects\ShopDemo","The cart total ignores the first item. Fix it and run the tests.","Claude")};
+                t.Attempt=1;
+                t.Changes="1 • cart.py";
+                t.Finish(new("READY","Fixed cart.py: the sum skipped the first item. All 12 tests pass."));
+                t.Attempt=2;
+                if(state=="Accepted")
+                {
+                    t.Finish(new("FIX","An empty cart now fails with an error. It should return 0."));
+                    t.Attempt=3;
+                    t.Finish(new("READY","An empty cart returns 0 again. I added a test for it. All 13 tests pass."));
+                    t.Attempt=4;
+                    t.Finish(new("PASS","I ran the tests myself: 13 passed. Only cart.py and its test changed."));
+                }
+                if(state=="Needs an answer")t.Finish(new("ASK","The cart can hold items without a price. What should the total do?\n- Count them as 0\n- Show an error"));
                 if(state=="Waiting for limit")t.Finish(new("limit","",DateTimeOffset.Now.AddHours(3)));
                 t.State=state;
                 db.Save(t,"demo");
                 using var form=new TeamWindow(db){StartPosition=FormStartPosition.Manual,Location=new Point(-6000,-6000),ShowInTaskbar=false};
+                form.ClientSize=new Size(form.ClientSize.Width,form.ClientSize.Height+(state=="Accepted"?70:0));
                 form.Show();
+                form.ActiveControl=null;
                 Application.DoEvents();
                 using var image=new Bitmap(form.Width,form.Height);
                 form.DrawToBitmap(image,new Rectangle(Point.Empty,form.Size));
-                image.Save(Path.Combine(folder,$"{names[n]}-{state.Replace(' ','-')}.png"));
+                var inside=form.RectangleToScreen(form.ClientRectangle);
+                inside.Offset(-form.Left,-form.Top);
+                using var client=image.Clone(inside,image.PixelFormat);
+                client.Save(Path.Combine(folder,$"{names[n]}-{state.Replace(' ','-')}.png"));
             }
         }
     }

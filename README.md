@@ -1,14 +1,16 @@
-# AgentAwake — Background GUI Testing for Codex and Claude Code on Windows
+# AgentAwake — Background GUI Testing and Teamwork for Codex and Claude Code on Windows
 
-AgentAwake is a local **MCP server for background GUI testing on Windows 11 Home x64** with **Codex and Claude Code**. It provides background computer use for desktop app testing with screenshots, Windows UI Automation, and window-scoped mouse and keyboard actions. Each MCP connection gets a hidden desktop without RDP, so you can keep using your own screen and input.
+AgentAwake is a small tray app for people who work with **Codex** or **Claude Code** on Windows 11. It does three things:
 
-AgentAwake also keeps Windows awake during agent work and scheduled Claude checks. On a laptop with a low battery, it asks Claude Code and Codex to stop and then hibernates or sleeps the computer.
+- **Tests your app without taking your screen.** The agent opens a Windows app on a hidden desktop, clicks, types, and checks the result. You keep your own mouse and keyboard. This part is a local **MCP server for background GUI testing** and works on Windows 11 Home, without RDP.
+- **Lets one agent check the other.** Claude does a task and Codex reviews it, or the other way round. You get the result when both are done. [See how it works](#let-codex-and-claude-code-check-each-other)
+- **Keeps the computer awake while agents work.** On a laptop with a low battery, it asks them to stop and then puts Windows to sleep or hibernates it.
 
 **[Download AgentAwake for Windows 11 x64](https://github.com/Denis-RZ/agentawake-windows-mcp/releases/latest)** · [MCP setup for Codex and Claude Code](#run-desktop-ui-tests-in-the-background)
 
-![AgentAwake launches Export Settings, sets a folder, invokes Save, and verifies the result on a hidden Windows desktop](docs/screenshots/background-gui-test.gif)
+![While you write a team update, Codex saves an order on a hidden desktop, restarts the app, and verifies the customer name and notes](docs/screenshots/background-gui-test.gif)
 
-*In this WinForms demo, Codex changes the export folder, saves it, and verifies the result through AgentAwake.*
+*Both windows were captured in separate AgentAwake sessions. Scripted typing on the left represents your work. On the right, Codex checks that the demo app saved both fields by reopening it and reading them back.*
 
 ## Install on Windows 11
 
@@ -21,11 +23,28 @@ AgentAwake and its installer follow the Windows display language. English, Russi
 
 Upgrading keeps open agent sessions working: setup restarts the tray, and the desktop MCP servers that are already running keep serving their sessions from the previous version until those sessions end. New sessions use the new version. Keep **Claude Code** selected in setup to add the subagent hooks.
 
-## Hand a task from Codex to Claude Code and back
+## Let Codex and Claude Code check each other
 
-Since version 1.9, one agent can do a task while the other reviews it. AgentAwake starts them one after the other, returns the reviewer's corrections up to two times, and sends the result to the chat that handed the task over. Double-click the tray icon to start a task or read the reports. You can write the task in any language: the agents report in the same one. [Teamwork guide](docs/TEAM.md)
+An agent that checks its own work can miss its own mistakes. With both Codex and Claude Code installed, you can have one do the work and the other review it:
 
-Use it only with projects you trust. The agents work without asking for permission: Claude Code can run any `python`, `node`, or `dotnet` command under your Windows account, outside a sandbox. Each task uses the limits of both subscriptions.
+1. Double-click the AgentAwake tray icon, choose a Git project, and describe the task in your own words.
+2. The first agent makes the change, runs the tests, and writes a short report.
+3. The second agent looks at the code and is asked to run the tests itself. If it finds a problem, the first one gets it back to fix, up to two times.
+4. Windows tells you when the work is accepted or when it needs your decision.
+
+![Teamwork window: Claude fixes a cart total, Codex finds a problem with an empty cart, Claude fixes it, and Codex accepts the result](docs/screenshots/teamwork-accepted.png)
+
+*An example task. Codex noticed that an empty cart had stopped working, so Claude had to fix it before the result was accepted.*
+
+If the agents cannot decide something, they ask you. Pick an answer, type your own, or ask the other agent for advice first.
+
+![A question from Codex with two options, a field for your own answer, and a button to ask Claude](docs/screenshots/teamwork-question.png)
+
+You can also start this from a chat: ask Codex or Claude Code to hand a task over, and the result comes back to the same chat. Nothing uses tokens while it waits. The [teamwork guide](docs/TEAM.md) has the commands and the limits.
+
+You can write the task in any language, and the agents report in the same one.
+
+**Before you try it:** use it only with projects you trust, and commit your work first, because there is no automatic undo. The agents do not stop to ask for permission. Claude Code can run any `python`, `node`, or `dotnet` command under your Windows account, outside a sandbox. Each task uses the limits of your Codex and Claude subscriptions.
 
 ## Run desktop UI tests in the background
 
@@ -172,7 +191,7 @@ Codex runs a new or changed hook only after you trust it: type `/hooks` in Codex
 
 ### Do I need both Claude Code and Codex?
 
-One is enough. For example, if you use Claude Code on Windows, select only **Claude Code** during setup.
+One is enough for desktop testing and for keeping Windows awake. For example, if you use Claude Code on Windows, select only **Claude Code** during setup. Teamwork needs both.
 
 ### Will AgentAwake keep my monitor on?
 
@@ -186,9 +205,11 @@ Open **Installation status** in the tray menu. It shows the tray version, the ve
 
 The app receives lifecycle events through a local, same-user named pipe. The tray's **Last hook events** menu shows the most recent event received from each agent since AgentAwake started. The `activity.log` file records event names, active session counts, and notification activity. The `hook-errors.log` file records delivery failures reported by the hook. Prompt excerpts can appear in the tray and start notifications. Both log files omit prompt text and assistant replies.
 
+Teamwork is different. It keeps your task, the reports, and copies of the project files in `%LOCALAPPDATA%\AgentAwake\Team` on your computer. They stay there until you delete them.
+
 ### How do I uninstall it?
 
-If you registered the desktop server, run `codex mcp remove agentawake-desktop` or `claude mcp remove --scope user agentawake-desktop` in the clients you configured. Open **Settings → Apps → Installed apps** in Windows and uninstall AgentAwake. If you copied the skill into a personal skills directory, delete that AgentAwake skill folder as well. The uninstaller removes its hook entries and startup entry while preserving other agent settings, along with the local AgentAwake settings and activity log.
+If you registered the desktop server, run `codex mcp remove agentawake-desktop` or `claude mcp remove --scope user agentawake-desktop` in the clients you configured. Open **Settings → Apps → Installed apps** in Windows and uninstall AgentAwake. If you copied the skill into a personal skills directory, delete that AgentAwake skill folder as well. The uninstaller removes its hook entries and startup entry while preserving other agent settings, along with the local AgentAwake settings and activity log. Teamwork files stay in `%LOCALAPPDATA%\AgentAwake\Team`. Delete that folder if you no longer need them.
 
 ## Build from source
 
